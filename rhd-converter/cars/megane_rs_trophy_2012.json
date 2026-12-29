@@ -1,6 +1,6 @@
 {
-  "source": "D:/Steam Games HDD/steamapps/common/assettocorsa/content/cars/renault_sport_megane_rs_trophy_2012",
-  "driver_dir": "D:/Steam Games HDD/steamapps/common/assettocorsa/content/driver",
+  "source": "content/cars/renault_sport_megane_rs_trophy_2012",
+  "driver_dir": "content/driver",
   "interior_roots": ["COCKPIT_HR", "COCKPIT_LR"],
   "interior_extra": ["ren_meganers250_10_cockpit_interior_glass___*", "MIRROR_C"],
   "text_textures": ["interior_lod0_HD*", "1965.dds", "15_0_0Xf.dds", "00.dds",

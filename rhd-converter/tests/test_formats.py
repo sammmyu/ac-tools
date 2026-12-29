@@ -4,10 +4,11 @@ import numpy as np
 import pytest
 
 from acrhd import formats as F
+from acrhd.paths import ac_root
 
-AC = Path(r'D:\Steam Games HDD\steamapps\common\assettocorsa\content')
+AC = ac_root() / 'content'
 CAR = AC / 'cars' / 'renault_sport_megane_rs_trophy_2012'
-KN5 = sorted(CAR.glob('*.kn5')) + [AC / 'driver' / 'driver_no_HANS.kn5']
+KN5 = sorted(CAR.glob('*.kn5')) + sorted(AC.glob('driver/driver_no_HANS.kn5'))
 
 
 @pytest.mark.parametrize('p', KN5, ids=lambda p: p.name)
