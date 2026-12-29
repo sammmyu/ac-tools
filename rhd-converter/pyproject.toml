@@ -1,0 +1,19 @@
+[project]
+name = "acrhd"
+version = "0.1.0"
+description = "Convert an Assetto Corsa car mod between left- and right-hand drive"
+requires-python = ">=3.12"
+dependencies = ["numpy", "scipy", "Pillow", "moderngl"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["acrhd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
