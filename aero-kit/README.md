@@ -1,0 +1,78 @@
+# aero-kit
+
+Fits a rear wing, a front splitter and canards to an Assetto Corsa car and gives them matching aero physics. The parts are generated to fit the car's own bodywork, and the result is a new car folder (`<car>_aero`) that Content Manager nests under the original the way it does the Kunos S1 cars. The original is never modified.
+
+Early version: built against one car (BMW M3 E92 Step1) and trial-built on a few others. Nothing has been checked in the game yet; see Known limits.
+
+## Use
+
+From the repo root, after the setup in the top-level README.
+
+Open the editor on a car:
+
+```powershell
+.venv\Scripts\python.exe -m acaero "D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1"
+```
+
+Move the sliders, watch the parts and the aero balance update, then Build. Kit settings can be saved to a JSON file and loaded again.
+
+Build without the editor:
+
+```powershell
+.venv\Scripts\python.exe -m acaero "D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1" --build
+```
+
+- `--kit my_kit.json` uses saved settings instead of the defaults.
+- Without `--install` it only builds into `aero-kit\build\` and renders pictures into `build\previews\`.
+- `--install` copies the built car next to the source car. An existing folder is only replaced if this tool created it (it contains `.acaero_generated`).
+- `--no-previews` skips the pictures. They need GPU OpenGL and are skipped automatically where it is missing, for example over Remote Desktop.
+
+Tests (they use the BMW from the game install and skip without it; set `ACAERO_TEST_CAR` to use another car):
+
+```powershell
+.venv\Scripts\python.exe -m pytest aero-kit
+```
+
+## Rear wing options
+
+| Setting | Choices | Effect on the physics |
+|---|---|---|
+| Mount style | Standard (uprights under the blade) or swan neck (hung from the blade's top surface) | None |
+| Mount position | Slides the feet of the uprights along the boot while the blade stays put; stops at the edge of the boot deck | None |
+| Elements | Single, or dual with a flap behind the main blade (flap size and angle adjustable) | Dual makes much more downforce and drag, and moves the balance rearward |
+| Endplates | Rectangular, cut corner, swept, or none | None gives slightly less downforce and more drag |
+
+These are generic shapes, not copies of any particular product.
+
+## How it works
+
+- **Fit.** The car's exterior is read from its main model. The wing's uprights are cast down onto the boot deck, the splitter follows the bumper's outline seen from above, and the canards are laid along the bumper skin ahead of the front wheel arch. A part that cannot be placed is left out with a reason.
+- **Model.** The parts are added to the main model and to the lower-detail models that are detailed enough to carry them, with their own carbon or gloss-black material.
+- **Physics.** Each part becomes an extra `[WING_n]` section in `aero.ini` at its real position and size, with generated lift and drag tables. The splitter's downforce depends on its height above the road. The car's existing aero sections are left as they are.
+- **Setup menu.** The rear wing angle is adjustable on the AERO tab. The splitter and canards are fixed.
+- **Aero balance.** The editor and the build report show drag, downforce and the share of downforce on the front axle. A front share a few points below the car's static front weight share is the usual target; well above it the car oversteers in fast corners, well below it understeers.
+- **Car folder.** Data is written unpacked, because a packed `data.acd` only works under the folder name it was packed for. The name gains " Aero", the sound bank follows the new folder name, and `ui/` gets the `parent` link and an AERO badge. A car that is already nested (like an S1) gains a sibling under the same parent.
+
+## Layout
+
+| File | Role |
+|---|---|
+| `acaero/kit.py` | The kit settings and their defaults |
+| `acaero/acd.py` | Reads and writes car data, packed or unpacked |
+| `acaero/physics.py` | Aero sections, lookup tables, balance estimate |
+| `acaero/model.py` | Model files: materials, textures, adding meshes |
+| `acaero/fit.py`, `acaero/parts.py` | Measuring the car and generating the parts |
+| `acaero/build.py` | Assembling and installing the car folder |
+| `acaero/gui.py` | The editor |
+
+Model reading and the preview renderer come from `rhd-converter` (`acrhd`), which this tool depends on.
+
+## Known limits
+
+- **Not yet seen in game.** File round trips and offscreen renders pass, but materials, shadows, the AERO setup tab and the renamed sound have not been checked in Assetto Corsa.
+- **The aero numbers are estimates** from textbook wing formulas, not measurements. Use the balance readout to compare setups, not as absolute figures.
+- **The wing does not visibly tilt** when its angle is changed in the setup menu; only the physics changes.
+- **Carbon or black only.** Body-coloured parts would need per-skin paint handling.
+- **Fit assumes a saloon or coupé with Kunos-style node names.** Hatchbacks, cars with an existing wing or splitter, and mods with unusual naming may get a partial kit or a poor fit; `exclude_nodes` in the kit file keeps named nodes out of the measurement.
+- **Protected mod models cannot be read** and are refused.
+- **Online use** needs the server to have the same car folder.
