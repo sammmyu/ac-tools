@@ -30,7 +30,7 @@ Tests (they check a finished build, so build first):
 
 ## Adding a car
 
-Each car needs a settings file in `cars/`; see `megane_rs_trophy_2012.json`. It names the source folder, the interior nodes, the textures that carry text, the groups that move as one unit (by node name, mesh name or 3D box) and the driver's seat position. The car needs unencrypted `.kn5` files and an unpacked `data` folder.
+Each car needs a settings file in `cars/`; see `megane_rs_trophy_2012.json`. It names the source folder (relative to the `assettocorsa` folder, which is found through Steam; set `AC_ROOT` if that fails), the interior nodes, the textures that carry text, the groups that move as one unit (by node name, mesh name or 3D box) and the driver's seat position. The car needs unencrypted `.kn5` files and an unpacked `data` folder.
 
 ## Known limits
 

@@ -10,9 +10,10 @@ import pytest
 from acrhd import formats as F
 from acrhd.build import output_name
 from acrhd.driver import LEG, partner, pose
+from acrhd.paths import load_config
 
 ROOT = Path(__file__).parent.parent
-CFG = json.loads((ROOT / 'cars/megane_rs_trophy_2012.json').read_text('utf-8'))
+CFG = load_config(ROOT / 'cars/megane_rs_trophy_2012.json')
 SRC, DST = Path(CFG['source']), ROOT / 'build' / output_name(CFG)
 S = np.array([-1, 1, 1])
 pytestmark = pytest.mark.skipif(not DST.exists(), reason='no build yet')

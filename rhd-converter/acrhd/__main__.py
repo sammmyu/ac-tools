@@ -1,9 +1,9 @@
 """python -m acrhd cars/<car>.json [--no-previews] [--install]"""
 import argparse
-import json
 from pathlib import Path
 
 from .build import build, install
+from .paths import load_config
 
 
 def main():
@@ -13,7 +13,7 @@ def main():
     ap.add_argument('--no-previews', action='store_true')
     ap.add_argument('--install', action='store_true', help="copy the built car next to the source car")
     a = ap.parse_args()
-    cfg = json.loads(a.config.read_text('utf-8'))
+    cfg = load_config(a.config)
     dst, report = build(cfg, a.build_dir)
     print('built', dst)
     for lod, r in report['lods'].items():
