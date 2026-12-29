@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 
 import pytest
+from acrhd.paths import ac_root
 
-DEFAULT_CAR = r'D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1'
+DEFAULT_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 
 
 @pytest.fixture(scope='session')

@@ -27,12 +27,14 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import acd, model, physics
+from acrhd.paths import ac_root
+
 from . import build as B
 from .fit import analyse, visible_meshes
 from .kit import ENDPLATES, WING_MOUNTS, Kit
 from .parts import Parts, generate_part
 
-TEST_CAR = Path(r'D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1')
+TEST_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 SW_DLL = Path(PySide6.__file__).parent / 'opengl32sw.dll'       # the Mesa software renderer Qt ships
 KINDS = ('wing', 'splitter', 'canards')
 PART_RGB = {'carbon': (58, 60, 66), 'black': (24, 24, 26)}

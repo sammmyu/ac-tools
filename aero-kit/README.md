@@ -11,15 +11,17 @@ From the repo root, after the setup in the top-level README.
 Open the editor on a car:
 
 ```powershell
-.venv\Scripts\python.exe -m acaero "D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1"
+.venv\Scripts\python.exe -m acaero "C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1"
 ```
+
+Change the path to match where your game is installed.
 
 Move the sliders, watch the parts and the aero balance update, then Build. Kit settings can be saved to a JSON file and loaded again.
 
 Build without the editor:
 
 ```powershell
-.venv\Scripts\python.exe -m acaero "D:\Steam Games HDD\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1" --build
+.venv\Scripts\python.exe -m acaero "C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1" --build
 ```
 
 - `--kit my_kit.json` uses saved settings instead of the defaults.
@@ -27,7 +29,7 @@ Build without the editor:
 - `--install` copies the built car next to the source car. An existing folder is only replaced if this tool created it (it contains `.acaero_generated`).
 - `--no-previews` skips the pictures. They need GPU OpenGL and are skipped automatically where it is missing, for example over Remote Desktop.
 
-Tests (they use the BMW from the game install and skip without it; set `ACAERO_TEST_CAR` to use another car):
+Tests (they use the BMW from the game install and skip without it; the game is found through Steam, or set `AC_ROOT` to the `assettocorsa` folder; set `ACAERO_TEST_CAR` to use another car):
 
 ```powershell
 .venv\Scripts\python.exe -m pytest aero-kit
