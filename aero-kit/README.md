@@ -88,6 +88,8 @@ After every session the game writes a telemetry recording to `Documents\Assetto 
 | Downforce at 200 km/h, springs | Worked out from how much further the springs compress as speed rises |
 | Editor's estimate, with the pitch from drag | The number to compare it with: drag lifts the nose and squats the tail, and the springs feel that too |
 
+`compare` also prints where the lap time went, when both runs are on the same track: each run's time over the stretch of track both drove, then the gain split by how fast the first car is going (under 100, 100 to 140, 140 to 180, over 180 km/h) and by ten equal sections of the lap with the slowest and fastest speed in each. A run that starts from rest is timed from its first braking point, so the launch is not counted; a flying lap in the session is used in preference.
+
 It needs `EXPORT_ENTIRE_SESSION=1` under `[TELEMETRY]` in the game's `system/cfg/assetto_corsa.ini`, and about ten seconds above 90 km/h before it will give a downforce figure. The file format is undocumented: the layout and units were worked out from one recording, so treat the first real comparison as a check of the tool as well as of the car.
 
 ## How it works

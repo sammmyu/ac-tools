@@ -96,3 +96,82 @@ def test_limits_and_estimate_from_a_real_car(car_dir):
     (front, rear), (front_p, rear_p) = T.estimate(files)
     assert front + rear == pytest.approx(front_p + rear_p), 'drag moves load between the axles, it adds none'
     assert front_p < front and rear_p > rear
+
+
+# ---------------------------------------------------------------- lap time
+
+LAP = 5000.0        # metres round the made-up track
+
+
+def lap_run(corner=30.0, straight=55.0, start=0.06, laps=1.05, launch=6.0):
+    """Put on the grid at `start`, wait 5 s, launch at `launch` m/s2, then lap: `corner` m/s between 30% and 50%
+    of the lap, 40 m/s for a short lift at 15% (the first braking point), `straight` m/s elsewhere."""
+    pos, v, t, launched = start, 0.0, 0.0, False
+    s, speed = [0.0], [0.0]                                     # the game's first sample is at 0, before the car is placed
+    while pos < laps:
+        frac = pos % 1
+        target = corner if 0.3 <= frac < 0.5 else 40.0 if 0.15 <= frac < 0.17 else straight
+        v = 0.0 if t < 5 else target if launched else min(straight, v + launch / 20)
+        launched = launched or v >= straight
+        s.append(frac)
+        speed.append(v)
+        pos += v / 20 / LAP
+        t += 1 / 20
+    s += [start] * 40                                           # back to the pits
+    speed += [0.0] * 40
+    ch = dict(SPEED=(5, 20, np.asarray(speed, 'f4')), SPLINE_POSITION=(9, 20, np.asarray(s, 'f4')))
+    return T.Run('some_car', 'some_track', 'Driver', ch)
+
+
+def part_of(run, first, last):
+    keep = slice(first, last)
+    return T.Run(run.car, run.track, run.driver, {k: (u, hz, v[keep]) for k, (u, hz, v) in run.channels.items()})
+
+
+def test_session_is_cut_at_the_line_and_at_moves():
+    found = T.stretches(lap_run())
+    assert [round(x.hi, 2) for x in found] == [1.0, 0.06], 'the lap, then the drive from the line back to the pits'
+    lap = T.best_stretch(lap_run())
+    assert lap.lo == pytest.approx(0.15, abs=0.002), 'timed from the first braking point, not the launch'
+    assert lap.hi == pytest.approx(1.0, abs=0.002) and lap.metres_per_lap == pytest.approx(LAP, rel=0.01)
+    assert T.best_stretch(lap_run(laps=2.05)).lo < 0.01, 'with a flying lap in the session, that is the one compared'
+
+
+def test_time_gained_is_found_where_it_was_gained():
+    slow, quick = lap_run(corner=30), lap_run(corner=33, launch=9)      # quicker in the corner, and a better launch
+    cmp = T.lap_compare(slow, quick)
+    in_corner = 0.2 * LAP / 30 - 0.2 * LAP / 33
+    a, b = cmp['total']
+    assert a == pytest.approx(1000 / 30 + 100 / 40 + 3150 / 55, abs=0.2)
+    assert a - b == pytest.approx(in_corner, abs=0.1), 'the launch must not count'
+    gains = {low: x - y for low, high, x, y in cmp['bands']}
+    assert gains[100] == pytest.approx(in_corner, abs=0.1) and all(abs(gains[k]) < 0.1 for k in (0, 140, 180))
+    by_part = [x - y for _, _, x, y, *_ in cmp['parts']]
+    assert sum(by_part) == pytest.approx(a - b) and max(by_part) > 1 and sorted(by_part)[len(by_part) // 2] < 0.05
+    assert cmp['km'][0] == pytest.approx(0.15 * 5, abs=0.05) and cmp['km'][1] == pytest.approx(5.0, abs=0.05)
+    _, _, _, _, slowest_a, slowest_b, fastest_a, _ = cmp['parts'][2]      # 32% to 40% of the lap: all corner
+    assert (slowest_a, slowest_b) == pytest.approx((108, 118.8), abs=0.5) and fastest_a == pytest.approx(108, abs=0.5)
+
+
+def test_lap_report_says_who_is_quicker():
+    text = T.lap_report(('stock', 'aero'), T.lap_compare(lap_run(corner=30), lap_run(corner=33)))
+    assert 'stock 1:33.' in text and 'aero 1:30.' in text and 'aero is 3.0 s quicker' in text
+    rows = {ln[:34].strip(): ln[34:].split() for ln in text.splitlines()[2:]}
+    assert rows['100 to 140 km/h'][2] == '+3.0' and rows['over 180 km/h'][2] in ('+0.0', '-0.0')
+    assert sum(ln.startswith('km ') for ln in text.splitlines()) == 10
+    swapped = T.lap_report(('quick', 'slow'), T.lap_compare(lap_run(corner=33), lap_run(corner=30)))
+    assert 'quick is 3.0 s quicker' in swapped, 'the first run is named when it is the quicker one'
+    assert {ln[:34].strip(): ln[34:].split() for ln in swapped.splitlines()}['100 to 140 km/h'][2] == '-3.0'
+    assert 'the two are level' in T.lap_report(('a', 'b'), T.lap_compare(lap_run(), lap_run(launch=9)))
+
+
+def test_runs_that_share_too_little_track_are_not_compared():
+    full = lap_run(laps=2.05)
+    s = full.get('SPLINE_POSITION')
+    line = int(np.argmax(np.diff(s) < -0.5)) + 1                    # the first sample of the flying lap
+    to_half = part_of(full, 0, int(np.argmax(s > 0.5)))            # stops halfway round the first lap
+    late = part_of(full, line + int(np.argmax(s[line:] > 0.45)), line + int(np.argmax(s[line:] > 0.9)))
+    assert T.lap_compare(to_half, late) is None, 'they overlap for only 5% of the lap'
+    assert T.lap_compare(full, late)['km'] == pytest.approx((0.45 * 5, 0.9 * 5), abs=0.05)
+    with pytest.raises(AssertionError, match='long enough to time'):
+        T.lap_compare(full, part_of(full, 0, int(np.argmax(s > 0.19))))

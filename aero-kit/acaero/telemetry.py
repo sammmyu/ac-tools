@@ -5,7 +5,7 @@ EXPORT_ENTIRE_SESSION=1 in system/cfg/assetto_corsa.ini), so a run worth keeping
 
     python -m acaero.telemetry save stock          after driving the stock car
     python -m acaero.telemetry save aero           after driving the car with the kit, same track
-    python -m acaero.telemetry compare stock aero
+    python -m acaero.telemetry compare stock aero  suspension, downforce and where the lap time went
     python -m acaero.telemetry show                the session just driven, on its own
 
 What is worked out from the file layout and one car's numbers rather than documented anywhere:
@@ -31,6 +31,9 @@ TEXT_AT = dict(driver=132, car=260, track=324)
 KEEP = Path(__file__).parent.parent / 'build' / 'telemetry'
 AXLES = dict(front=('SUS_TRAVEL_LF', 'SUS_TRAVEL_RF'), rear=('SUS_TRAVEL_LR', 'SUS_TRAVEL_RR'))
 SETTLE = 3.0        # seconds after the car is dropped on the track before its suspension is believed
+BANDS = ((0, 100), (100, 140), (140, 180), (180, None))     # km/h, for saying where on the lap time is gained
+ROLLING, LIFT = 50 / 3.6, 10 / 3.6      # m/s: a stretch that starts below ROLLING is timed from where the car first
+                                        # slows by LIFT, its first braking point, so the launch is not counted
 
 
 @dataclass
@@ -178,6 +181,108 @@ def analyse(run, susp):
     return out
 
 
+# ---------------------------------------------------------------- lap time
+
+@dataclass
+class Stretch:
+    """One unbroken drive round the track: position along the lap (0 to 1), seconds and m/s at each sample."""
+    s: np.ndarray
+    t: np.ndarray
+    v: np.ndarray
+    lo: float       # timed from here: the start, or the first braking point of a car that started from rest
+    hi: float
+
+    def seconds(self, lo=None, hi=None):
+        return float(np.interp(self.hi if hi is None else hi, self.s, self.t)
+                     - np.interp(self.lo if lo is None else lo, self.s, self.t))
+
+    @property
+    def metres_per_lap(self):
+        return float((0.5 * (self.v[1:] + self.v[:-1]) * np.diff(self.t)).sum() / (self.s[-1] - self.s[0]))
+
+
+def stretches(run):
+    """The session cut at the start line and wherever the car was moved (to the pits, or onto the grid)."""
+    hz = run.rate('SPEED')
+    v, s = run.get('SPEED').astype('f8'), run.get('SPLINE_POSITION').astype('f8')
+    n = min(len(v), len(s))
+    v, s, t = v[:n], s[:n], np.arange(n) / hz
+    out = []
+    for a, b in zip(*(lambda cuts: (cuts[:-1], cuts[1:]))(np.r_[0, np.where(np.abs(np.diff(s)) > 0.02)[0] + 1, n])):
+        ss, tt, vv = s[a:b], t[a:b], v[a:b]
+        if len(ss) < 2:
+            continue
+        ahead = np.r_[True, np.diff(np.maximum.accumulate(ss)) > 0]     # time spent stopped or rolling back still counts
+        ss, tt, vv = ss[ahead], tt[ahead], vv[ahead]
+        if len(ss) < 2:
+            continue
+        lo = ss[0]
+        if vv[0] < ROLLING:
+            top = np.maximum.accumulate(vv)
+            lifted = np.where((top >= ROLLING) & (vv <= top - LIFT))[0]
+            if not len(lifted):
+                continue
+            lo = ss[lifted[0]]
+        if ss[-1] - lo > 0.05:
+            out.append(Stretch(ss, tt, vv, float(lo), float(ss[-1])))
+    return out
+
+
+def best_stretch(run):
+    """The quickest of the stretches that cover about as much of the lap as the longest one does."""
+    found = stretches(run)
+    assert found, 'there is no stretch of driving long enough to time'
+    most = max(x.hi - x.lo for x in found)
+    return min((x for x in found if x.hi - x.lo >= 0.9 * most), key=lambda x: x.seconds() / (x.hi - x.lo))
+
+
+def lap_compare(first, second, slices=10):
+    """Time for each run over the part of the lap both drove, split by how fast the first is going and by
+    section of track. None if they share too little track."""
+    a, b = best_stretch(first), best_stretch(second)
+    lo, hi = max(a.lo, b.lo), min(a.hi, b.hi)
+    if hi - lo < 0.1:
+        return None
+    grid = np.linspace(lo, hi, 2001)
+    ta, tb = np.interp(grid, a.s, a.t), np.interp(grid, b.s, b.t)
+    va, vb = np.interp(grid, a.s, a.v) * 3.6, np.interp(grid, b.s, b.v) * 3.6
+    da, db, ref = np.diff(ta), np.diff(tb), (va[:-1] + va[1:]) / 2
+    km = (a.metres_per_lap + b.metres_per_lap) / 2 / 1000
+    bands = []
+    for low, high in BANDS:
+        m = (ref >= low) & (ref < (high or np.inf))
+        bands.append((low, high, float(da[m].sum()), float(db[m].sum())))
+    parts = []
+    for i, j in zip(*(lambda e: (e[:-1], e[1:]))(np.linspace(0, len(da), slices + 1).astype(int))):
+        parts.append((grid[i] * km, grid[j] * km, float(da[i:j].sum()), float(db[i:j].sum()),
+                      float(va[i:j + 1].min()), float(vb[i:j + 1].min()), float(va[i:j + 1].max()), float(vb[i:j + 1].max())))
+    return dict(km=(lo * km, hi * km), total=(float(ta[-1] - ta[0]), float(tb[-1] - tb[0])), bands=bands, parts=parts)
+
+
+def _clock(seconds):
+    return f'{int(seconds // 60)}:{seconds % 60:04.1f}'
+
+
+def lap_report(names, cmp):
+    first, second = names
+    (ta, tb), w = cmp['total'], max(9, len(first) + 3, len(second) + 3)
+    gap = ta - tb
+    who = 'the two are level' if abs(gap) < 0.05 else f'{second if gap > 0 else first} is {abs(gap):.1f} s quicker'
+    head = f'{first + ", s":>{w}}{second + ", s":>{w}}{second + " gains, s":>{w + 9}}'
+    lines = [f'Lap time over the stretch both drove (about km {cmp["km"][0]:.1f} to {cmp["km"][1]:.1f}): '
+             f'{first} {_clock(ta)}, {second} {_clock(tb)}: {who}',
+             f'{"where " + first + " is doing":34}' + head]
+    for low, high, a, b in cmp['bands']:
+        title = f'under {high} km/h' if not low else f'over {low} km/h' if not high else f'{low} to {high} km/h'
+        lines.append(f'{title:34}{a:>{w}.1f}{b:>{w}.1f}{a - b:>+{w + 9}.1f}')
+    lines.append(f'{"section of track":34}' + head + f'{"slowest, km/h":>16}{"fastest, km/h":>16}')
+    for k0, k1, a, b, la, lb, ha, hb in cmp['parts']:
+        lines.append(f'{f"km {k0:.1f} to {k1:.1f}":34}{a:>{w}.1f}{b:>{w}.1f}{a - b:>+{w + 9}.1f}'
+                     f'{f"{la:.0f} / {lb:.0f}":>16}{f"{ha:.0f} / {hb:.0f}":>16}')
+    lines.append(f'Speeds are {first} / {second}. Distances are worked out from speed, so they are approximate.')
+    return '\n'.join(lines)
+
+
 # ---------------------------------------------------------------- reports
 
 def describe(run, a):
@@ -281,6 +386,10 @@ def main():
         print(table([(n, an, est) for n, (_, an, est) in zip(names, loaded)]))
         for n, (_, an, _) in zip(names, loaded):
             print(f'{n}:', *verdict(an), sep='\n  ')
+        runs = [x[0] for x in loaded]
+        if runs[0].track == runs[1].track and all('SPLINE_POSITION' in r.channels for r in runs):
+            cmp = lap_compare(*runs)
+            print('', lap_report(names, cmp) if cmp else 'The two runs share too little of the lap to compare lap time.', sep='\n')
 
 
 if __name__ == '__main__':
