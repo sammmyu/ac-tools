@@ -65,6 +65,31 @@ Use in place for a car that is already your own variant, such as an RHD conversi
 
 These are generic shapes, not copies of any particular product.
 
+## Checking the suspension in game
+
+After every session the game writes a telemetry recording to `Documents\Assetto Corsa\aim\telemetry_dump.act`, and overwrites it next time. `acaero.telemetry` reads it and reports, per axle, how far the suspension compresses, how close it gets to its bump stops, and how much downforce the springs are carrying.
+
+1. Drive the stock car for a few laps on a track with a long straight, exit to the menu, then keep the recording:
+   ```
+   python -m acaero.telemetry save stock
+   ```
+2. Drive the car with the kit on the same track, exit, then:
+   ```
+   python -m acaero.telemetry save aero
+   python -m acaero.telemetry compare stock aero
+   ```
+
+`python -m acaero.telemetry show` reports on the session just driven without saving it. Saved recordings go to `build/telemetry/`.
+
+| Row | Meaning |
+|---|---|
+| Travel at rest / at a steady speed | Spring compression in mm, with braking and acceleration pitch taken out |
+| Most compressed, limit, share on the stops | Whether the axle runs out of travel; the limit comes from the car's `suspensions.ini` |
+| Downforce at 200 km/h, springs | Worked out from how much further the springs compress as speed rises |
+| Editor's estimate, with the pitch from drag | The number to compare it with: drag lifts the nose and squats the tail, and the springs feel that too |
+
+It needs `EXPORT_ENTIRE_SESSION=1` under `[TELEMETRY]` in the game's `system/cfg/assetto_corsa.ini`, and about ten seconds above 90 km/h before it will give a downforce figure. The file format is undocumented: the layout and units were worked out from one recording, so treat the first real comparison as a check of the tool as well as of the car.
+
 ## How it works
 
 - **Fit.** The car's exterior is read from its main model. The wing's uprights are cast down onto the boot deck, the splitter follows the bumper's outline seen from above, and the canards are laid along the bumper skin ahead of the front wheel arch. A part that cannot be placed is left out with a reason.
@@ -84,6 +109,7 @@ These are generic shapes, not copies of any particular product.
 | `acaero/fit.py`, `acaero/parts.py` | Measuring the car and generating the parts |
 | `acaero/build.py` | Building the new car folder, applying in place, undo |
 | `acaero/gui.py` | The editor |
+| `acaero/telemetry.py` | Reading the game's telemetry recording, suspension comparison |
 
 Model reading, car data reading (packed or unpacked) and the preview renderer come from `rhd-converter` (`acrhd`), which this tool depends on.
 
