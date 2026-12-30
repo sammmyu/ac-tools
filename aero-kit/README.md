@@ -39,7 +39,7 @@ Tests (they use the BMW from the game install and skip without it; the game is f
 
 | | New car | In place |
 |---|---|---|
-| Editor button | Build, or Build and install | Apply to this car |
+| Editor button | Preview build, or Install as new car | Modify this car |
 | Command line | `--build`, with `--install` to put it in the game | `--build --in-place` |
 | Result | `<car>_aero`, nested under the original with an AERO badge | The car folder itself, same name |
 | Original car | Never modified | Changed; the replaced files are kept in `.acaero_backup` inside the folder |
@@ -47,9 +47,10 @@ Tests (they use the BMW from the game install and skip without it; the game is f
 
 Use in place for a car that is already your own variant, such as an RHD conversion, so it does not become a third folder.
 
+- Preview build makes the new car in `aero-kit\build\` only, to look at before it goes in the game; Install as new car also copies it there.
 - Applying again, with the same or different settings, always starts from the backed-up originals, so kits never stack.
 - Opening a car that has a kit applied shows that kit's settings.
-- Remove applied kit in the editor, or `--revert` on the command line, restores every file and removes the backup.
+- Undo modification in the editor, or `--revert` on the command line, restores every file and removes the backup.
 - A changed car no longer matches other people's copies online. Steam's "verify files" puts an official car back to stock; the leftover backup is then harmless, and applying or removing the kit still works.
 - Rebuilding a car with the tool that generated it (for example re-running the RHD converter with `--install`) replaces the folder and the kit with it.
 

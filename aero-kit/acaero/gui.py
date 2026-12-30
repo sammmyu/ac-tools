@@ -37,7 +37,20 @@ from .parts import Parts, generate_part
 TEST_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 SW_DLL = Path(PySide6.__file__).parent / 'opengl32sw.dll'       # the Mesa software renderer Qt ships
 KINDS = ('wing', 'splitter', 'canards')
-APPLY, REMOVE = 'Apply to this car', 'Remove applied kit'
+LOAD, SAVE = 'Load settings…', 'Save settings…'
+BUILD, INSTALL = 'Preview build', 'Install as new car'
+APPLY, REMOVE = 'Modify this car', 'Undo modification'
+# heading, then (button, what it does) pairs: the three things that can be done with a kit
+ACTIONS = (
+    ('Kit settings file', ((LOAD, 'Set the sliders from a settings file saved earlier'),
+                           (SAVE, 'Save the slider settings to a file, to use again or on another car'))),
+    ('New car — the original is left alone',
+     ((BUILD, 'Make the new car in this tool\'s build folder only, to look at before it goes in the game'),
+      (INSTALL, 'Make the new car and put it in the game, nested under this one with an AERO badge'))),
+    ('This car — its own files are changed',
+     ((APPLY, 'Fit the kit to the car that is open; its original files are kept so it can be undone'),
+      (REMOVE, 'Put this car back to how it was before it was modified here'))),
+)
 PART_RGB = {'carbon': (58, 60, 66), 'black': (24, 24, 26)}
 SPEEDS = (100, 150, 200, 250)
 
@@ -477,16 +490,18 @@ class Window(QtWidgets.QMainWindow):
         box, lay = self.group('Aero balance', fl)
         self.balance = QtWidgets.QLabel(wordWrap=True, textFormat=QtCore.Qt.RichText)
         lay.addWidget(self.balance)
+        does = {LOAD: self.load_kit, SAVE: self.save_kit, BUILD: lambda: self.start_build(False),
+                INSTALL: lambda: self.start_build(True), APPLY: self.start_apply, REMOVE: self.start_revert}
         grid = QtWidgets.QGridLayout()
-        for i, (text, fn) in enumerate((('Load kit…', self.load_kit), ('Save kit…', self.save_kit),
-                                        ('Build', lambda: self.start_build(False)),
-                                        ('Build and install', lambda: self.start_build(True)),
-                                        (APPLY, self.start_apply), (REMOVE, self.start_revert))):
-            grid.addWidget(self.button(text, fn), i // 2, i % 2)
-        self.buttons['Build'].setToolTip('Make a new car folder with the kit, next to this tool')
-        self.buttons['Build and install'].setToolTip('Make a new car with the kit and put it in the game, nested under this one')
-        self.buttons[APPLY].setToolTip('Fit the kit to this car folder itself; its original files are kept so it can be undone')
-        self.buttons[REMOVE].setToolTip('Put this car back to how it was before a kit was applied to it')
+        grid.setVerticalSpacing(4)
+        for row, (heading, pair) in enumerate(ACTIONS):
+            head = QtWidgets.QLabel(heading)
+            head.setStyleSheet('font-weight: 600; margin-top: 6px')
+            grid.addWidget(head, row * 2, 0, 1, 2)
+            for col, (text, tip) in enumerate(pair):
+                b = self.button(text, does[text])
+                b.setToolTip(tip)
+                grid.addWidget(b, row * 2 + 1, col)
         fl.addLayout(grid)
         self.result = QtWidgets.QPlainTextEdit(readOnly=True, frameShape=QtWidgets.QFrame.NoFrame, visible=False)
         self.result.setWordWrapMode(QtGui.QTextOption.WrapAnywhere)
@@ -681,7 +696,7 @@ class Window(QtWidgets.QMainWindow):
         self.notes.setText('\n'.join(f'• {n}' for n in notes) or 'Every enabled part fits this car.')
 
     def load_kit(self):
-        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Load kit', '', 'Kit settings (*.json)')
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, 'Load kit settings', '', 'Kit settings (*.json)')
         if not path:
             return
         try:
@@ -694,7 +709,7 @@ class Window(QtWidgets.QMainWindow):
         self.say(f'kit loaded from {path}')
 
     def save_kit(self):
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save kit', 'aero_kit.json', 'Kit settings (*.json)')
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, 'Save kit settings', 'aero_kit.json', 'Kit settings (*.json)')
         if path:
             self.kit.save(path)
             self.say(f'kit saved to {path}')
@@ -714,7 +729,7 @@ class Window(QtWidgets.QMainWindow):
         if QtWidgets.QMessageBox.question(self, APPLY, ask) != QtWidgets.QMessageBox.Yes:
             return
         self.show_result('')
-        self.say('applying…')
+        self.say('modifying the car…')
         self.work(lambda: (*B.apply_in_place(car.dir, kit, say=self.said.emit), None), self.built)
 
     def start_revert(self):
@@ -741,7 +756,7 @@ class Window(QtWidgets.QMainWindow):
                 return self.show_result(f'Not installed: {dest} already exists and was not made by this tool, so it is left alone.')
             what = 'replace the earlier build in' if dest.exists() else 'create'
             ask = f'This will {what}:\n\n{dest}\n\nThe original car is not changed. Go ahead?'
-            if QtWidgets.QMessageBox.question(self, 'Build and install', ask) != QtWidgets.QMessageBox.Yes:
+            if QtWidgets.QMessageBox.question(self, INSTALL, ask) != QtWidgets.QMessageBox.Yes:
                 return
 
         def job():
@@ -764,14 +779,14 @@ class Window(QtWidgets.QMainWindow):
         self.sync_applied()
         s, k = (next(x for x in report['balance'][tag] if x['kmh'] == 200) for tag in ('stock', 'kit'))
         pct = '' if k['front_pct'] is None else f', {pct_text(k["front_pct"])}% front'
-        lines = [f'{"Applied to" if report.get("in_place") else "Built"} {dst}', f'Parts: {", ".join(report["parts"])}',
+        lines = [f'{"Modified" if report.get("in_place") else "Built"} {dst}', f'Parts: {", ".join(report["parts"])}',
                  f'At 200 km/h: downforce {s["down_kg"]:.0f} → {k["down_kg"]:.0f} kg{pct}; drag {s["drag_n"]:.0f} → {k["drag_n"]:.0f} N']
         if isinstance(placed, Exception):
             lines.append(f'Not installed: {placed}')
         elif placed:
             lines.append(f'Installed to {placed}')
         self.show_result('\n'.join(lines))
-        self.say('applied' if report.get('in_place') else 'built and installed' if placed and not isinstance(placed, Exception) else 'built')
+        self.say('car modified' if report.get('in_place') else 'built and installed' if placed and not isinstance(placed, Exception) else 'built')
 
 
 # ---------------------------------------------------------------- self test
@@ -862,7 +877,7 @@ class SelfTest(QtCore.QObject):
               for i, e in enumerate(e for e in ENDPLATES if e not in ('rect', 'none'))),
             ('13_endplate_none', no_endplates),
             ('14_kit_reloaded_swept', round_trip),
-            ('15_built', lambda: (cam(215, 18, 6.5), win.buttons['Build'].click())),
+            ('15_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
             ('16_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
         ]
         self.timer = QtCore.QTimer(self, interval=100, timeout=self.tick)
