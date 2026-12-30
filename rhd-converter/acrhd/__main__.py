@@ -20,7 +20,7 @@ def main():
         print(f'  {lod}: {r["summary"]}')
     if not a.no_previews:
         from .previews import make
-        print('previews in', make(cfg, dst, a.build_dir / 'previews'))
+        print('previews in', make(cfg, dst, a.build_dir / 'previews' / dst.name))
     if a.install:
         print('installed', install(dst, Path(cfg['source']).parent))
 

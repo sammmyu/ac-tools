@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-SKIP_PREFIX = ('COCKPIT', 'STEER', 'WHEEL', 'SUSP', 'DISC', 'WIPER', 'DAMAGE', 'DRIVER', 'RIM', 'TYRE')
+# AERO_KIT: a kit this tool already put on the car is never fitted against
+SKIP_PREFIX = ('COCKPIT', 'STEER', 'WHEEL', 'SUSP', 'DISC', 'WIPER', 'DAMAGE', 'DRIVER', 'RIM', 'TYRE', 'AERO_KIT')
 CELL = 0.02
 
 

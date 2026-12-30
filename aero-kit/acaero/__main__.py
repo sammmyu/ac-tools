@@ -1,5 +1,7 @@
 """python -m acaero <car folder>                    open the editor
-python -m acaero <car folder> --build [--kit kit.json] [--install]   build without the editor"""
+python -m acaero <car folder> --build [--kit kit.json] [--install]   build a new car without the editor
+python -m acaero <car folder> --build --in-place [--kit kit.json]    fit the kit to the car folder itself
+python -m acaero <car folder> --revert                               take an in-place kit off again"""
 import argparse
 from pathlib import Path
 
@@ -14,17 +16,26 @@ def main():
     ap.add_argument('--build-dir', type=Path, default=Path(__file__).parent.parent / 'build')
     ap.add_argument('--no-previews', action='store_true')
     ap.add_argument('--install', action='store_true', help='copy the built car next to the source car')
+    ap.add_argument('--in-place', action='store_true', help='with --build: fit the kit to the car folder itself, keeping a backup inside it')
+    ap.add_argument('--revert', action='store_true', help='take an in-place kit off again and restore the original files')
     a = ap.parse_args()
     kit = Kit.load(a.kit) if a.kit else Kit()
-    if not a.build:
+    assert not (a.in_place and a.install), '--install is for a new car; --in-place changes the car where it is'
+    if not (a.build or a.revert):
         from .gui import run
         return run(a.car, kit, a.build_dir)
-    assert a.car, 'a car folder is needed with --build'
+    assert a.car, 'a car folder is needed with --build and --revert'
 
-    from .build import balance_table, build, install
-    dst, report = build(a.car, kit, a.build_dir)
-    print('built', dst, 'with', ', '.join(report['parts']))
-    print('sound:', report['sound'])
+    from .build import apply_in_place, balance_table, build, install, revert
+    if a.revert:
+        return print('kit removed, original files restored' if revert(a.car) else 'this car has no kit applied in place')
+    if a.in_place:
+        dst, report = apply_in_place(a.car, kit)
+        print('applied to', dst, 'with', ', '.join(report['parts']))
+    else:
+        dst, report = build(a.car, kit, a.build_dir)
+        print('built', dst, 'with', ', '.join(report['parts']))
+        print('sound:', report['sound'])
     for tag in ('stock', 'kit'):
         print(f'{tag}:\n{balance_table(report["balance"][tag])}')
     if not a.no_previews:

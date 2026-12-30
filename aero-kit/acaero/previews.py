@@ -20,8 +20,10 @@ def make(built, out):
     out.mkdir(parents=True, exist_ok=True)
     main = max(built.glob('*.kn5'), key=lambda p: p.stat().st_size)
     k = F.read_kn5(main)
+    # the shattered-glass overlays are only shown by the game after a crash; here they would hide the windows
     meshes = [(n, w) for n, w, path in k.root.walk()
-              if n.cls == 2 and n.renderable and not any(a.name == 'COCKPIT_LR' for a in path)]
+              if n.cls == 2 and n.renderable and not any(a.name == 'COCKPIT_LR' for a in path)
+              and k.materials[n.material][1] != 'ksBrokenGlass']
     pts = np.concatenate([n.verts['pos'] @ w[:3, :3] + w[3, :3] for n, w in meshes])
     lo, hi = pts.min(0), pts.max(0)
     mid, s = np.array([0, 0, (lo[2] + hi[2]) / 2]), (hi[2] - lo[2]) / 4.6

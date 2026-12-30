@@ -1,6 +1,6 @@
 # aero-kit
 
-Fits a rear wing, a front splitter and canards to an Assetto Corsa car and gives them matching aero physics. The parts are generated to fit the car's own bodywork, and the result is a new car folder (`<car>_aero`) that Content Manager nests under the original the way it does the Kunos S1 cars. The original is never modified.
+Fits a rear wing, a front splitter and canards to an Assetto Corsa car and gives them matching aero physics. The parts are generated to fit the car's own bodywork, and the result is either a new car folder (`<car>_aero`) that Content Manager nests under the original the way it does the Kunos S1 cars, or the same car folder changed in place with its original files kept for undo.
 
 Early version: built against one car (BMW M3 E92 Step1) and trial-built on a few others. Nothing has been checked in the game yet; see Known limits.
 
@@ -16,7 +16,7 @@ Open the editor on a car:
 
 Change the path to match where your game is installed.
 
-Move the sliders, watch the parts and the aero balance update, then Build. Kit settings can be saved to a JSON file and loaded again.
+Move the sliders, watch the parts and the aero balance update, then choose where the kit goes (see the next section). Kit settings can be saved to a JSON file and loaded again.
 
 Build without the editor:
 
@@ -34,6 +34,24 @@ Tests (they use the BMW from the game install and skip without it; the game is f
 ```powershell
 .venv\Scripts\python.exe -m pytest aero-kit
 ```
+
+## New car or in place
+
+| | New car | In place |
+|---|---|---|
+| Editor button | Build, or Build and install | Apply to this car |
+| Command line | `--build`, with `--install` to put it in the game | `--build --in-place` |
+| Result | `<car>_aero`, nested under the original with an AERO badge | The car folder itself, same name |
+| Original car | Never modified | Changed; the replaced files are kept in `.acaero_backup` inside the folder |
+| Car data | Written unpacked | Stays as it was: a packed `data.acd` is repacked, an unpacked folder stays unpacked |
+
+Use in place for a car that is already your own variant, such as an RHD conversion, so it does not become a third folder.
+
+- Applying again, with the same or different settings, always starts from the backed-up originals, so kits never stack.
+- Opening a car that has a kit applied shows that kit's settings.
+- Remove applied kit in the editor, or `--revert` on the command line, restores every file and removes the backup.
+- A changed car no longer matches other people's copies online. Steam's "verify files" puts an official car back to stock; the leftover backup is then harmless, and applying or removing the kit still works.
+- Rebuilding a car with the tool that generated it (for example re-running the RHD converter with `--install`) replaces the folder and the kit with it.
 
 ## Rear wing options
 
@@ -60,14 +78,13 @@ These are generic shapes, not copies of any particular product.
 | File | Role |
 |---|---|
 | `acaero/kit.py` | The kit settings and their defaults |
-| `acaero/acd.py` | Reads and writes car data, packed or unpacked |
 | `acaero/physics.py` | Aero sections, lookup tables, balance estimate |
 | `acaero/model.py` | Model files: materials, textures, adding meshes |
 | `acaero/fit.py`, `acaero/parts.py` | Measuring the car and generating the parts |
-| `acaero/build.py` | Assembling and installing the car folder |
+| `acaero/build.py` | Building the new car folder, applying in place, undo |
 | `acaero/gui.py` | The editor |
 
-Model reading and the preview renderer come from `rhd-converter` (`acrhd`), which this tool depends on.
+Model reading, car data reading (packed or unpacked) and the preview renderer come from `rhd-converter` (`acrhd`), which this tool depends on.
 
 ## Known limits
 

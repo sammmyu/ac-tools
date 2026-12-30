@@ -26,7 +26,7 @@ from PIL import Image
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
-from . import acd, model, physics
+from . import model, physics
 from acrhd.paths import ac_root
 
 from . import build as B
@@ -37,6 +37,7 @@ from .parts import Parts, generate_part
 TEST_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 SW_DLL = Path(PySide6.__file__).parent / 'opengl32sw.dll'       # the Mesa software renderer Qt ships
 KINDS = ('wing', 'splitter', 'canards')
+APPLY, REMOVE = 'Apply to this car', 'Remove applied kit'
 PART_RGB = {'carbon': (58, 60, 66), 'black': (24, 24, 26)}
 SPEEDS = (100, 150, 200, 250)
 
@@ -113,9 +114,9 @@ def make_part(fit, kit, kind):
 def load_car(car_dir, kit):
     """Everything slow about opening a car: data, model, body analysis, first fit and the meshes to draw."""
     car_dir = Path(car_dir)
-    files = acd.load_data(car_dir)
+    files, paths = B.load_source(car_dir)
     aero = physics.CarAero.from_data(files)
-    m = model.read_model(model.car_models(car_dir, files)[0])
+    m = model.read_model(paths[0])
     fit = analyse(m, kit.exclude_nodes)
     parts = {k: make_part(fit, kit, k) for k in KINDS}
     draws = []
@@ -479,8 +480,13 @@ class Window(QtWidgets.QMainWindow):
         grid = QtWidgets.QGridLayout()
         for i, (text, fn) in enumerate((('Load kit…', self.load_kit), ('Save kit…', self.save_kit),
                                         ('Build', lambda: self.start_build(False)),
-                                        ('Build and install', lambda: self.start_build(True)))):
+                                        ('Build and install', lambda: self.start_build(True)),
+                                        (APPLY, self.start_apply), (REMOVE, self.start_revert))):
             grid.addWidget(self.button(text, fn), i // 2, i % 2)
+        self.buttons['Build'].setToolTip('Make a new car folder with the kit, next to this tool')
+        self.buttons['Build and install'].setToolTip('Make a new car with the kit and put it in the game, nested under this one')
+        self.buttons[APPLY].setToolTip('Fit the kit to this car folder itself; its original files are kept so it can be undone')
+        self.buttons[REMOVE].setToolTip('Put this car back to how it was before a kit was applied to it')
         fl.addLayout(grid)
         self.result = QtWidgets.QPlainTextEdit(readOnly=True, frameShape=QtWidgets.QFrame.NoFrame, visible=False)
         self.result.setWordWrapMode(QtGui.QTextOption.WrapAnywhere)
@@ -552,8 +558,15 @@ class Window(QtWidgets.QMainWindow):
         elif not self.car:
             self.say('Open a car folder to begin.')
 
-    def open_car(self, path):
+    def open_car(self, path, keep_kit=False):
         self.say(f'opening {Path(path).name}…')
+        try:
+            applied = None if keep_kit else B.applied_kit(path)
+        except Exception:  # noqa: BLE001
+            applied = None                                       # a damaged manifest: the open below reports the car's state
+        if applied:
+            self.kit = applied
+            self.show_kit()
         kit = Kit.from_dict(self.kit.to_dict())
         self.work(lambda: load_car(path, kit), self.opened)
 
@@ -575,7 +588,8 @@ class Window(QtWidgets.QMainWindow):
         threading.Thread(target=decode_textures, args=(car.textures, self.q, self.gen, 1024 if self.view.software else 0),
                          daemon=True).start()
         self.pump.start()
-        self.say(f'{car.dir.name} open')
+        self.sync_applied()
+        self.say(f'{car.dir.name} open' + (', showing the kit applied to it' if self.buttons[REMOVE].isEnabled() else ''))
 
     def pump_textures(self):
         t = time.perf_counter()
@@ -686,6 +700,39 @@ class Window(QtWidgets.QMainWindow):
             self.say(f'kit saved to {path}')
 
     # -- build
+    def sync_applied(self):
+        self.buttons[REMOVE].setEnabled(bool(self.car) and (self.car.dir / B.BACKUP / B.MANIFEST).is_file())
+
+    def start_apply(self):
+        car, kit = self.car, Kit.from_dict(self.kit.to_dict())
+        again = (car.dir / B.BACKUP / B.MANIFEST).is_file()
+        ask = (f'This changes the car folder itself:\n\n{car.dir}\n\n'
+               + ('The kit already applied to it is replaced by this one. ' if again else '')
+               + f'The original files are kept in {B.BACKUP} inside the folder, so the kit can be changed or removed later.\n\n'
+               'A changed car no longer matches other people\'s copies online, and Steam\'s "verify files" puts an '
+               'official car back. Go ahead?')
+        if QtWidgets.QMessageBox.question(self, APPLY, ask) != QtWidgets.QMessageBox.Yes:
+            return
+        self.show_result('')
+        self.say('applying…')
+        self.work(lambda: (*B.apply_in_place(car.dir, kit, say=self.said.emit), None), self.built)
+
+    def start_revert(self):
+        car = self.car
+        ask = f'Put this car back to how it was before the kit was applied?\n\n{car.dir}'
+        if QtWidgets.QMessageBox.question(self, REMOVE, ask) != QtWidgets.QMessageBox.Yes:
+            return
+        self.say('removing the kit…')
+        self.work(lambda: B.revert(car.dir), self.reverted)
+
+    def reverted(self, r):
+        self.sync_applied()
+        if isinstance(r, Exception):
+            self.say('could not remove the kit')
+            return self.show_result(f'Could not remove the kit: {r}')
+        self.show_result(f'{self.car.dir.name} is back to its original files.' if r else 'This car had no kit applied to it.')
+        self.say('kit removed')
+
     def start_build(self, install):
         car, kit = self.car, Kit.from_dict(self.kit.to_dict())
         dest = car.dir.parent / B.output_name(car.dir, kit)
@@ -710,19 +757,21 @@ class Window(QtWidgets.QMainWindow):
 
     def built(self, r):
         if isinstance(r, Exception):
+            self.sync_applied()
             self.say('build failed')
             return self.show_result(f'Build failed: {r}')
         dst, report, placed = r
+        self.sync_applied()
         s, k = (next(x for x in report['balance'][tag] if x['kmh'] == 200) for tag in ('stock', 'kit'))
         pct = '' if k['front_pct'] is None else f', {pct_text(k["front_pct"])}% front'
-        lines = [f'Built {dst}', f'Parts: {", ".join(report["parts"])}',
+        lines = [f'{"Applied to" if report.get("in_place") else "Built"} {dst}', f'Parts: {", ".join(report["parts"])}',
                  f'At 200 km/h: downforce {s["down_kg"]:.0f} → {k["down_kg"]:.0f} kg{pct}; drag {s["drag_n"]:.0f} → {k["drag_n"]:.0f} N']
         if isinstance(placed, Exception):
             lines.append(f'Not installed: {placed}')
         elif placed:
             lines.append(f'Installed to {placed}')
         self.show_result('\n'.join(lines))
-        self.say('built and installed' if placed and not isinstance(placed, Exception) else 'built')
+        self.say('applied' if report.get('in_place') else 'built and installed' if placed and not isinstance(placed, Exception) else 'built')
 
 
 # ---------------------------------------------------------------- self test
