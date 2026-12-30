@@ -1,0 +1,308 @@
+"""Aero physics: read a car's wings, estimate its downforce balance, and add wings for the kit's parts.
+
+The game's model, as far as the Kunos data shows it:
+    force = 0.5 * rho * v^2 * (CHORD * SPAN) * LUT_AOA(angle) * GAIN * LUT_GH(height)
+with positive lift coefficients meaning downforce and POSITION measured from the centre of gravity.
+The estimate here is static: no pitch or rake, and ride height taken from the unloaded suspension.
+The coefficients given to the kit's parts are textbook placeholders, not measured or validated values.
+"""
+import math
+import re
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .acd import Data
+
+RHO = 1.2
+G = 9.81
+PARTS = {'wing': 'REAR_WING', 'splitter': 'SPLITTER', 'canards': 'CANARDS'}
+
+
+@dataclass
+class WingDef:
+    name: str
+    chord: float
+    span: float
+    pos: tuple                      # aero.ini POSITION: x, y, z in metres from the centre of gravity, +z forward
+    angle: float                    # degrees
+    cl: np.ndarray                  # (N, 2) angle of attack in degrees -> lift coefficient, + is downforce
+    cd: np.ndarray                  # (N, 2) angle of attack in degrees -> drag coefficient
+    gh_cl: np.ndarray | None = None  # (N, 2) height above ground in metres -> lift multiplier
+    gh_cd: np.ndarray | None = None
+    cl_gain: float = 1.0
+    cd_gain: float = 1.0
+    yaw_cl_gain: float = 0.0
+    setup: dict | None = None       # the setup.ini entry that makes the angle adjustable in the pits
+    kind: str = ''                  # 'wing', 'splitter' or 'canards' for a kit part
+    index: int | None = None        # n of [WING_n], for wings the car already has
+
+
+@dataclass
+class CarAero:
+    wings: list                     # the car's own WingDefs
+    controllers: list               # (wing index, speed km/h -> added angle table, low limit, high limit)
+    offset: tuple                   # car.ini GRAPHICS_OFFSET
+    wheelbase: float
+    front_weight: float             # CG_LOCATION: share of the static weight on the front axle
+    cg_height: float
+    notes: list = field(default_factory=list)   # what the estimate had to guess or leave out for this car
+
+    @classmethod
+    def from_data(cls, files):
+        files = Data(files)
+        aero, susp, tyres, car = (_ini(files[n]) for n in ('aero.ini', 'suspensions.ini', 'tyres.ini', 'car.ini'))
+        basic, notes = susp.get('BASIC', {}), []
+        assert 'WHEELBASE' in basic and 'CG_LOCATION' in basic, 'suspensions.ini has no WHEELBASE / CG_LOCATION'
+        front = _num(basic['CG_LOCATION'])
+        try:    # unloaded: ignores spring sag and rod length, the weak input for anything ground-height dependent
+            height = (front * (_num(tyres['FRONT']['RADIUS']) - _num(susp['FRONT']['BASEY']))
+                      + (1 - front) * (_num(tyres['REAR']['RADIUS']) - _num(susp['REAR']['BASEY'])))
+        except KeyError as e:
+            height = 0.35
+            notes.append(f'no {e.args[0]} in the tyre / suspension data: assumed the centre of gravity is 0.35 m up')
+
+        def table(ref):
+            return _table(files, ref, notes)
+        wings = [WingDef(name=w.get('NAME', sec), chord=_num(w.get('CHORD')), span=_num(w.get('SPAN')),
+                         pos=_floats(w.get('POSITION', '0,0,0')), angle=_num(w.get('ANGLE')),
+                         cl=table(w.get('LUT_AOA_CL')), cd=table(w.get('LUT_AOA_CD')),
+                         gh_cl=table(w.get('LUT_GH_CL')), gh_cd=table(w.get('LUT_GH_CD')),
+                         cl_gain=_num(w.get('CL_GAIN', '1')), cd_gain=_num(w.get('CD_GAIN', '1')),
+                         yaw_cl_gain=_num(w.get('YAW_CL_GAIN')), index=int(sec[5:]))
+                 for sec, w in aero.items() if re.fullmatch(r'WING_\d+', sec)]
+        ctrl = [(int(_num(c.get('WING'))), t, _num(c.get('DOWN_LIMIT'), -1e9), _num(c.get('UP_LIMIT'), 1e9))
+                for sec, c in aero.items() if sec.startswith('DYNAMIC_CONTROLLER')
+                if c.get('INPUT') == 'SPEED_KMH' and c.get('COMBINATOR') == 'ADD'
+                if (t := table(c.get('LUT'))) is not None]
+        offset = (*_floats(car.get('BASIC', {}).get('GRAPHICS_OFFSET', '0,0,0')), 0.0, 0.0, 0.0)[:3]
+        return cls(wings, ctrl, offset, _num(basic['WHEELBASE']), front, height, notes)
+
+    def to_physics(self, model_pos):
+        """A point in the .kn5's space, as an aero.ini POSITION."""
+        return tuple(float(m) + o for m, o in zip(model_pos, self.offset))
+
+
+def _ini(data):
+    out, sec = {}, None
+    for line in data.decode('latin-1').splitlines():
+        line = re.split(r';|//', line, maxsplit=1)[0].strip()
+        if line.startswith('['):
+            sec = out.setdefault(line[1:].split(']')[0].strip(), {})
+        elif '=' in line and sec is not None:
+            k, v = line.split('=', 1)
+            sec.setdefault(k.strip(), v.strip())
+    return out
+
+
+def _num(text, default=0.0):
+    """The number a value starts with, as the game reads it: mods get away with '0.30.5' and trailing junk."""
+    m = re.match(r'\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?', text or '')
+    return float(m[0]) if m else default
+
+
+def _floats(text):
+    return tuple(_num(t) for t in text.split(','))
+
+
+def _table(files, ref, notes):
+    """A lookup table named in an ini: a .lut file of 'x|y' lines, or inline as (|x=y|x=y|).
+
+    None when the ini leaves it blank, and also when it names a file the car does not have, which plenty of mods do.
+    """
+    if not ref:
+        return None
+    if ref.startswith('('):
+        pts = [p.split('=')[:2] for p in ref.strip('()').split('|') if '=' in p]
+    elif ref in files:
+        lines = (re.split(r';|//', line, maxsplit=1)[0] for line in files[ref].decode('latin-1').splitlines())
+        pts = [line.split('|')[:2] for line in lines if '|' in line]
+    else:
+        pts = []
+    if not pts:
+        notes.append(f'lookup table {ref} is missing or empty: left out of the estimate')
+        return None
+    return np.array(sorted((_num(a), _num(b)) for a, b in pts))
+
+
+def _look(table, x, blank=1.0):
+    """Linear between points, held flat beyond the ends. A table the ini leaves blank gives `blank`."""
+    return blank if table is None else float(np.interp(x, table[:, 0], table[:, 1]))
+
+
+# ---------------------------------------------------------------- the kit's parts
+
+ENDPLATE_SPAN = 1.25    # endplates make a wing work as if its span were this much longer; without them it is not
+
+
+def _wing_tables(span, chord, efficiency=0.75, flap=None, plates=True):
+    """A cambered wing: lift rises to a stall near 14 degrees, drag is profile plus induced.
+
+    `flap` is (flap chord / main chord, flap angle in degrees) for a two-element wing, with `chord` then the two
+    chords together. A slotted flap adds the lift thin-aerofoil theory gives its share of the chord at about 60%
+    effectiveness (less past 20 degrees), a fifth of it lost by the stall, which the slot delays two degrees;
+    its profile drag follows the usual 0.9 * (flap share)^1.38 * sin^2(angle).
+    """
+    ar, lift, stall, cd0 = span / chord, 1.0, 14, 0.02
+    if not plates:      # the baseline wing has endplates
+        efficiency /= ENDPLATE_SPAN
+        lift = (ar / (ar + 2)) / (ar * ENDPLATE_SPAN / (ar * ENDPLATE_SPAN + 2))
+    k = math.pi * ar * efficiency
+    cl = [(-4, 0.0), (0, 0.45), (2, 0.65), (4, 0.85), (6, 1.02), (8, 1.17), (10, 1.28), (12, 1.35), (14, 1.38),
+          (16, 1.25), (20, 0.90)]
+    if flap:
+        share, angle = flap[0] / (1 + flap[0]), min(max(flap[1], 0.0), 45.0)
+        th = math.acos(2 * share - 1)
+        more = 0.1 * (1 - (th - math.sin(th)) / math.pi) * float(np.interp(angle, [0, 20, 45], [0.6, 0.6, 0.4])) * angle
+        rise = np.maximum.accumulate([c + more * (1 - 0.2 * max(a, 0) / 14) for a, c in cl[:-2]])
+        top = float(rise[-1]) + 0.02
+        cl = [(a, float(c)) for (a, _), c in zip(cl, rise)] + [(16, top), (18, top * 1.25 / 1.38), (22, top * 0.90 / 1.38)]
+        stall, cd0 = 16, cd0 + 0.9 * share ** 1.38 * math.sin(math.radians(angle)) ** 2
+    if lift != 1.0 or flap:
+        cl = [(a, round(c * lift, 4)) for a, c in cl]
+    cd = [(a, round(cd0 + c * c / k + (0.06 if a >= stall + 2 else 0) + (0.10 if a >= stall + 6 else 0), 4)) for a, c in cl]
+    if flap:            # so much of this wing's drag is induced that losing lift in the stall must not make it slipperier
+        peak = max(d for a, d in cd if a <= stall)
+        cd = [(a, max(d, round(peak + 0.06 + (0.10 if a >= stall + 6 else 0), 4)) if a > stall else d) for a, d in cd]
+    return np.array(cl, float), np.array(cd)
+
+
+SPLITTER_CL = np.array([(-4, 0.25), (0, 0.42), (2, 0.46), (4, 0.44)])
+SPLITTER_CD = np.array([(-4, 0.02), (0, 0.02), (4, 0.03)])
+# a splitter works best close to the ground and fades as it rises
+SPLITTER_GH = np.array([(0, 0), (0.02, 0.6), (0.04, 1.15), (0.06, 1.10), (0.08, 1.05), (0.10, 1.00), (0.13, 0.90),
+                        (0.16, 0.75), (0.20, 0.55), (0.30, 0.30)])
+CANARD_RISE = 14.0      # the rise angle the canard coefficients below are for; they scale with the kit's rise
+
+
+def kit_wings(car, kit, anchors):
+    """A WingDef for each enabled part of the kit that the fit produced an anchor for."""
+    out = []
+    for kind, name in PARTS.items():
+        a = anchors.get(kind)
+        if a is None or not getattr(kit, kind).enabled:
+            continue
+        w = dict(name=name, chord=float(a.chord), span=float(a.span), pos=car.to_physics(a.pos), kind=kind)
+        if kind == 'wing':
+            q = kit.wing
+            cl, cd = _wing_tables(a.span, a.chord, flap=(q.flap_chord, q.flap_angle) if q.elements >= 2 else None,
+                                  plates=q.endplate != 'none')
+            lo, hi = min(0, math.floor(a.angle)), max(12, math.ceil(a.angle))
+            out.append(WingDef(angle=float(a.angle), cl=cl, cd=cd, yaw_cl_gain=-0.20, **w,
+                               setup=dict(NAME='Rear wing', MIN=lo, MAX=hi, STEP=1, HELP='HELP_REAR_WING')))
+        elif kind == 'splitter':
+            out.append(WingDef(angle=0.0, cl=SPLITTER_CL, cd=SPLITTER_CD, gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w))
+        else:
+            # fixed parts: their tilt is built into the coefficients rather than given to the game as an angle
+            f = min(max(kit.canards.rise, 0.0), 25.0) / CANARD_RISE
+            cl = np.array([(-4, 0.5 * f), (0, 0.7 * f), (4, 0.8 * f)]).round(4)
+            cd = np.array([(-4, 0.02 + 0.16 * f * f), (0, 0.02 + 0.18 * f * f), (4, 0.02 + 0.22 * f * f)]).round(4)
+            out.append(WingDef(angle=0.0, cl=cl, cd=cd, yaw_cl_gain=-0.05, **w))
+    return out
+
+
+# ---------------------------------------------------------------- balance
+
+def balance(car, wings=(), speeds=(100, 150, 200, 250), rho=RHO):
+    """Drag and downforce of the car's own wings plus the given ones, per speed, split between the axles.
+
+    Each row: kmh, drag_n, down_kg, front_kg, rear_kg, front_pct (None while there is no net downforce) and
+    'wings', the per-wing (name, down_kg, drag_n).
+    """
+    rows = []
+    for kmh in speeds:
+        q = 0.5 * rho * (kmh / 3.6) ** 2
+        drag = down = front = 0.0
+        each = []
+        for w in (*car.wings, *wings):
+            aoa = w.angle + sum(min(max(_look(t, kmh), lo), hi) for i, t, lo, hi in car.controllers if i == w.index)
+            h = car.cg_height + w.pos[1]
+            area = q * w.chord * w.span
+            d = area * _look(w.cd, aoa, 0.0) * w.cd_gain * _look(w.gh_cd, h)
+            l = area * _look(w.cl, aoa, 0.0) * w.cl_gain * _look(w.gh_cl, h)
+            drag, down = drag + d, down + l
+            # share of a vertical force carried by the front axle: its distance ahead of the rear axle over the wheelbase
+            front += l * (w.pos[2] + car.wheelbase * car.front_weight) / car.wheelbase
+            each.append((w.name, l / G, d))
+        rows.append(dict(kmh=kmh, drag_n=drag, down_kg=down / G, front_kg=front / G, rear_kg=(down - front) / G,
+                         front_pct=100 * front / down if down > 0 else None, wings=each))
+    return rows
+
+
+# ---------------------------------------------------------------- writing
+
+def _lut_bytes(table, eol):
+    return ''.join(f'{a:g}|{b:g}{eol}' for a, b in table).encode('latin-1')
+
+
+def _append(data, block, eol):
+    return data + (eol * 2 + block.strip('\n') + '\n').replace('\n', eol).encode('latin-1')
+
+
+def apply(files, wings):
+    """The car's data with the wings added: aero.ini sections, their lookup tables and the pit setup entry.
+
+    Existing wings keep their numbers, because setup.ini and the dynamic controllers refer to them by number.
+    """
+    out = Data(files)
+    out.header = getattr(files, 'header', b'')
+    aero = out['aero.ini']
+    eol = '\r\n' if b'\r\n' in aero else '\n'
+    n = max((int(i) for i in re.findall(rb'(?m)^[ \t]*\[WING_(\d+)\]', aero)), default=-1) + 1
+    setup = out.get('setup.ini', b'')
+    for w in wings:
+        low = w.name.lower()
+        luts = {'LUT_AOA_CL': (f'aerokit_{low}_AOA_CL.lut', w.cl), 'LUT_AOA_CD': (f'aerokit_{low}_AOA_CD.lut', w.cd),
+                'LUT_GH_CL': (f'aerokit_{low}_GH_CL.lut', w.gh_cl), 'LUT_GH_CD': (f'aerokit_{low}_GH_CD.lut', w.gh_cd)}
+        ref = {}
+        for key, (name, table) in luts.items():
+            ref[key] = '' if table is None else name
+            if table is not None:
+                assert name not in out, f'{name} already exists in the car data'
+                out[name] = _lut_bytes(table, eol)
+        aero = _append(aero, f"""
+[WING_{n}]
+NAME={w.name}
+CHORD={w.chord:g}
+SPAN={w.span:g}
+POSITION={w.pos[0]:.3f},{w.pos[1]:.3f},{w.pos[2]:.3f}
+LUT_AOA_CL={ref['LUT_AOA_CL']}
+LUT_GH_CL={ref['LUT_GH_CL']}
+CL_GAIN={w.cl_gain:g}
+LUT_AOA_CD={ref['LUT_AOA_CD']}
+LUT_GH_CD={ref['LUT_GH_CD']}
+CD_GAIN={w.cd_gain:g}
+ANGLE={w.angle:g}
+YAW_CL_GAIN={w.yaw_cl_gain:g}
+ZONE_FRONT_CL=0
+ZONE_FRONT_CD=0
+ZONE_REAR_CL=0
+ZONE_REAR_CD=0
+ZONE_LEFT_CL=0
+ZONE_LEFT_CD=0
+ZONE_RIGHT_CL=0
+ZONE_RIGHT_CD=0
+""", eol)
+        # some mods carry a setup entry for a wing number they never defined: it would take over the new wing
+        setup = re.sub(rb'(?ms)^[ \t]*\[WING_%d\].*?(?=^[ \t]*\[|\Z)' % n, b'', setup)
+        if w.setup:
+            s = w.setup
+            rows = [float(v['POS_Y']) for v in _ini(setup).values() if v.get('TAB') == 'AERO' and 'POS_Y' in v]
+            row = max(rows) + 1 if rows else 0      # below whatever the car's AERO tab already holds
+            setup = _append(setup, f"""
+[WING_{n}]
+SHOW_CLICKS=0
+TAB=AERO
+NAME={s['NAME']}
+MIN={s['MIN']}
+MAX={s['MAX']}
+STEP={s['STEP']}
+POS_X=0.5
+POS_Y={row:g}
+HELP={s['HELP']}
+""", '\r\n' if b'\r\n' in setup else eol)
+        n += 1
+    out['aero.ini'] = aero
+    if setup:
+        out['setup.ini'] = setup
+    return out

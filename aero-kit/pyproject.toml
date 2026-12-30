@@ -1,0 +1,20 @@
+[project]
+name = "acaero"
+version = "0.1.0"
+description = "Add a rear wing, front splitter and canards to an Assetto Corsa car, with matching aero physics"
+requires-python = ">=3.12"
+# acrhd (../rhd-converter) provides the shared .kn5 reader/writer and render shaders
+dependencies = ["acrhd", "numpy", "scipy", "Pillow", "moderngl", "PySide6-Essentials"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["acaero"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
