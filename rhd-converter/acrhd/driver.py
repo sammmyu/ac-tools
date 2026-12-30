@@ -55,7 +55,7 @@ class DriverMirror:
     def mirror_anim(self, anim, seat_x, reverse):
         """reverse=True for the steering animation: a mirrored driver turns the wheel the other way,
         so lock-to-lock has to be played backwards to match the (unmirrored) wheel rotation."""
-        src = {n: F.frames_to_mats(fr) for n, fr in anim.tracks}
+        src = {n: F.track_mats(anim, fr) for n, fr in anim.tracks}
         same_sides = set(src) == {partner(n) for n in src}
         out = []
         for name, _ in anim.tracks:
@@ -67,13 +67,13 @@ class DriverMirror:
                     m = m @ wp @ slide4(seat_x) @ np.linalg.inv(self._c(p) @ wp @ S4)
             else:
                 m = self.local(partner(b), src[partner(b)])
-            out.append((b, F.mats_to_frames(m[::-1] if reverse else m)))
+            out.append((b, F.mats_track(anim, m[::-1] if reverse else m)))
         return F.Anim(anim.version, out)
 
 
 def pose(base, anim=None, frame=0):
     """World matrix per bone, with animated bones replacing the base locals."""
-    tr = {n: F.frames_to_mats(fr[frame:frame + 1])[0] for n, fr in anim.tracks} if anim else {}
+    tr = {n: F.track_mats(anim, fr[frame:frame + 1])[0] for n, fr in anim.tracks} if anim else {}
     out = {}
 
     def go(n, pw):
@@ -112,7 +112,17 @@ def mirror_wiper_anim(anim, nodes):
     for name, fr in anim.tracks:
         if name in nodes:
             fr = fr.copy()
-            fr['q'] *= np.array([1, -1, -1, 1], 'f4')
-            fr['t'][:, 0] *= -1
+            if anim.version == 2:
+                fr['q'] *= np.array([1, -1, -1, 1], 'f4')
+                fr['t'][:, 0] *= -1
+            else:                               # matrices: S @ M @ S flips the signs that mix x with y or z
+                fr[:, 0, 1:3] *= -1
+                fr[:, 1:, 0] *= -1
         tracks.append((name, fr))
     return F.Anim(anim.version, tracks)
+
+
+def retarget_anim(anim, moved):
+    """Follow nodes whose rest matrix was right-multiplied by moved[name] (the slid wheel, needles, ...)."""
+    return F.Anim(anim.version, [(n, F.mats_track(anim, F.track_mats(anim, fr) @ moved[n]) if n in moved else fr)
+                                 for n, fr in anim.tracks])
