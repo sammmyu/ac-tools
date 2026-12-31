@@ -141,7 +141,7 @@ def build(cfg, build_root):
     models = [dst / p.name for p in model_files(src, files)]
     moved, wiper_nodes = {}, set()
     for p in models:
-        k, log = F.read_kn5(p), []
+        k, log = F.read_car_kn5(p), []
         key = model_key(models[0], p)
         # the lower-detail models bake the cabin into meshes whose names mean something else in the others
         parts = cfg.get('lod_parts', {}).get(key, {})    # ... or, in a mesh that spans the car, into a few pieces of it

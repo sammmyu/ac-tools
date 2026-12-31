@@ -90,9 +90,13 @@ class Kn5:
     textures: dict                # name -> bytes
     materials: list               # (name, shader, {slot: texture}, blend mode)
     root: Node
+    trailer: bytes = b''          # whatever followed the node tree; only kept by read_kn5(strict=False)
 
 
-def read_kn5(path):
+def read_kn5(path, strict=True):
+    """A model. Bytes after the node tree mean a file this reader does not fully understand, so it stops on them,
+    unless strict is False: then they are kept as the trailer and written back as they were. Some tools leave a
+    short tag there; a model with locked meshes has megabytes."""
     r = Reader(open(path, 'rb').read())
     assert r.raw(6) == b'sc6969'
     ver = r.i()
@@ -120,8 +124,17 @@ def read_kn5(path):
         materials.append((name, shader, slots, blend))
     head = r.d[:r.o]
     root = _read_node(r)
-    r.done()
-    return Kn5(head, textures, materials, root)
+    if strict:
+        r.done()
+    return Kn5(head, textures, materials, root, r.d[r.o:])
+
+
+def read_car_kn5(path):
+    """A car's model, for a tool that will write it back. A short tag left after the node tree by another tool is
+    kept as it is; megabytes there are locked meshes, which this reader cannot read and will not unlock."""
+    k = read_kn5(path, strict=False)
+    assert len(k.trailer) < 1024, f'{path} has {len(k.trailer)} bytes after its node tree: its meshes are locked'
+    return k
 
 
 def _read_node(r):
@@ -166,7 +179,7 @@ def kn5_bytes(k):
         for c in n.children:
             w(c)
     w(k.root)
-    return b''.join(out)
+    return b''.join(out) + k.trailer
 
 
 # ---------------------------------------------------------------- KSANIM

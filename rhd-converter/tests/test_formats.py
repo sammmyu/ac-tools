@@ -17,6 +17,24 @@ def test_kn5_roundtrip(p):
     assert F.kn5_bytes(F.read_kn5(p)) == p.read_bytes()
 
 
+def test_kn5_trailer(tmp_path):
+    """Bytes after the node tree stop a strict read; a lenient one keeps them and writes them back."""
+    src = E92 / 'collider.kn5'
+    if not src.is_file():
+        pytest.skip('needs the game')
+    p = tmp_path / 'tagged.kn5'
+    p.write_bytes(src.read_bytes() + b'SOME_TOOLS_TAG')
+    with pytest.raises(AssertionError, match='14 leftover bytes'):
+        F.read_kn5(p)
+    k = F.read_kn5(p, strict=False)
+    assert k.trailer == b'SOME_TOOLS_TAG' and F.kn5_bytes(k) == p.read_bytes()
+    assert F.read_kn5(src, strict=False).trailer == b''
+    assert F.kn5_bytes(F.read_car_kn5(p)) == p.read_bytes(), 'a car with a short tag converts, and keeps the tag'
+    p.write_bytes(src.read_bytes() + bytes(4096))
+    with pytest.raises(AssertionError, match='meshes are locked'):
+        F.read_car_kn5(p)
+
+
 @pytest.mark.parametrize('p', sorted(CAR.glob('animations/*.ksanim')) + sorted(E92.glob('animations/*.ksanim')),
                          ids=lambda p: f'{p.parent.parent.name[:3]}-{p.name}')
 def test_ksanim_roundtrip(p):

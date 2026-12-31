@@ -45,7 +45,7 @@ def views(eye, hub, wiper, cfg):
 
 def _load(car_dir, cfg, driver_dir):
     files = acd.load_data(car_dir)
-    k = F.read_kn5(model_files(car_dir, files)[0])
+    k = F.read_car_kn5(model_files(car_dir, files)[0])
     name = re.search(r'(?m)^NAME=(\S+)', files['driver3d.ini'].decode('latin-1'))[1]
     driver = F.read_kn5(Path(driver_dir) / f'{name}.kn5')
     steer = F.read_ksanim(car_dir / 'animations/steer.ksanim')

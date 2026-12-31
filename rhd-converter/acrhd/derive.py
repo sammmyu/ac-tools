@@ -803,7 +803,7 @@ def derive(car_dir):
     car = Path(car_dir)
     files = acd.load_data(car)
     paths = model_files(car, files)
-    models = [(p, F.read_kn5(p)) for p in paths]
+    models = [(p, F.read_car_kn5(p)) for p in paths]
     main = models[0][1]
     eye = float(re.search(r'(?m)^DRIVEREYES[ \t]*=[ \t]*([-+]?[\d.]+)', files['car.ini'].decode('latin-1'))[1])
     side = 1 if eye > 0 else -1
