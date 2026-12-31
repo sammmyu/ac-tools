@@ -1,8 +1,10 @@
 """Applying a kit to the car folder itself, on a scratch copy of the test car: apply, re-apply, build from it, undo."""
+import re
 import shutil
 
 import pytest
 from acrhd import formats as F
+from acrhd import layers
 
 from acaero import acd, physics
 from acaero.build import BACKUP, MANIFEST, apply_in_place, applied_kit, build, load_source, revert
@@ -88,3 +90,32 @@ def test_a_car_that_already_carries_a_built_kit_is_refused(car, tmp_path):
     dst, _ = build(d, Kit(), tmp_path, say=lambda *a: None)
     with pytest.raises(AssertionError, match='already carries a kit'):
         apply_in_place(dst, Kit(), say=lambda *a: None)
+
+
+def lighter(state, settings, say):
+    """Stands in for another tool that changes cars in place: it takes weight out of the car's data."""
+    state.files['car.ini'] = re.sub(rb'(?m)^TOTALMASS=\d+', b'TOTALMASS=%d' % settings['mass'], state.files['car.ini'])
+    return {}
+
+
+def mass(car_dir):
+    return int(re.search(rb'(?m)^TOTALMASS=(\d+)', acd.load_data(car_dir)['car.ini'])[1])
+
+
+def test_another_tools_changes_stay_when_the_kit_is_changed_or_taken_off(car, monkeypatch):
+    d, before = car
+    monkeypatch.setitem(layers.LAYERS, 'parts', lighter)
+    stock, quiet = len(wings(d)), dict(say=lambda *a: None)
+    apply_in_place(d, Kit(), **quiet)
+    layers.apply(d, 'parts', dict(mass=1580), **quiet)          # the kit is made again alongside it
+    assert mass(d) == 1580 and len(wings(d)) == stock + 3 and applied_kit(d) == Kit()
+
+    k = Kit()
+    k.canards.enabled = False
+    apply_in_place(d, k, **quiet)
+    assert mass(d) == 1580 and len(wings(d)) == stock + 2 and applied_kit(d) == k
+
+    assert revert(d) is True and mass(d) == 1580 and len(wings(d)) == stock and applied_kit(d) is None
+    assert all(data == before[name] for name, data in snapshot(d).items() if name.endswith('.kn5'))
+    assert revert(d) is False, 'the backup is still there, but only for the other tool'
+    assert layers.remove(d, 'parts', **quiet) is True and snapshot(d) == before
