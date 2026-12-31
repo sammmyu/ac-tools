@@ -4,12 +4,12 @@ Converts an Assetto Corsa car mod between left- and right-hand drive by editing 
 
 Built and checked against two cars, both LHD to RHD:
 
-| Car | Settings | What it exercises |
+| Car | Folder | What it exercises |
 | --- | --- | --- |
-| Renault Mégane R.S. Trophy 2012 (mod) | `cars\renault_sport_megane_rs_trophy_2012.json` | unpacked data, models named after the folder, gear lever |
-| BMW M3 E92 Step1 (Kunos) | `cars\bmw_m3_e92_s1.json` | packed `data.acd`, models named after the base car, older matrix animations, paddles, a centre stack angled at the driver |
+| Renault Mégane R.S. Trophy 2012 (mod) | `renault_sport_megane_rs_trophy_2012` | unpacked data, models named after the folder, gear lever |
+| BMW M3 E92 Step1 (Kunos) | `bmw_m3_e92_s1` | packed `data.acd`, models named after the base car, older matrix animations, paddles, a centre stack angled at the driver |
 
-The rules that work the settings out were also run on nine Kunos cars that have no settings file here, six from left- to right-hand drive (Abarth 500, BMW M3 E30, Ferrari 458, Mazda MX-5 ND, Audi R8 Plus, Lotus Elise SC) and three the other way (Toyota AE86, Nissan Skyline R34, Toyota Supra Mk IV). All nine build, and were checked in the tool's before/after pictures only, not in the game. What is still wrong on them is under [Known limits](#known-limits).
+The rules that work the settings out were also run on nine Kunos cars, six from left- to right-hand drive (Abarth 500, BMW M3 E30, Ferrari 458, Mazda MX-5 ND, Audi R8 Plus, Lotus Elise SC) and three the other way (Toyota AE86, Nissan Skyline R34, Toyota Supra Mk IV). All nine build, and were checked in the tool's before/after pictures only, not in the game. What is still wrong on them is under [Known limits](#known-limits).
 
 ## Use
 
@@ -19,7 +19,7 @@ From the repo root, after the setup in the top-level README, give it the car's f
 .venv\Scripts\python.exe -m acrhd renault_sport_megane_rs_trophy_2012 --install
 ```
 
-- A car needs a settings file, `cars\<folder name>.json`. If there is none the tool works one out from the car's own files and writes it, then converts. Nothing in the two files here was tuned by hand; see [Where the settings come from](#where-the-settings-come-from).
+- A car's settings live in `cars\<folder name>.json`. If there is none the tool works one out from the car's own files and writes it, then converts; see [Where the settings come from](#where-the-settings-come-from). The file is yours to adjust and is used as it stands from then on. No settings files are kept in the repo (`cars\*.json` is git-ignored).
 - Without `--install` it only builds into `rhd-converter\build\<car>_rhd\`, renders before/after pictures into `build\previews\<car>_rhd\` and writes what it did to every piece into `build\<car>_rhd.report.json`.
 - `--no-previews` skips the pictures.
 - An existing output folder is only replaced if this tool created it (it contains `.acrhd_generated`).
@@ -32,7 +32,7 @@ To only work the settings out, or to do it again after the rules have changed:
 .venv\Scripts\python.exe -m acrhd derive renault_sport_megane_rs_trophy_2012 --force
 ```
 
-Tests. Most check a finished build, so build both cars first; they are skipped without the game or a build:
+Tests. Most check a finished build of the two cars above, so build both first; they are skipped without the game or a build. They work the settings out again themselves rather than read `cars\`, so a build made from a file you have edited, or from older rules, will fail them: run `derive --force` and build again.
 
 ```powershell
 .venv\Scripts\python.exe -m pytest rhd-converter
@@ -62,7 +62,7 @@ Tests. Most check a finished build, so build both cars first; they are skipped w
 | Door cards | Animated mirror-image node pairs inside the cabin. |
 | `driver_seat_x` | Halfway between the driver's hips and the pedals' centre line. |
 
-These are rules of thumb. They are tuned on the two cars above and the nine listed at the top, and will misjudge some others, so read what the tool prints, look at the pictures, and edit the file where a car needs it. `tests\test_derive.py` checks that every file in `cars\` is exactly what the tool writes, so a file edited by hand fails it on purpose: the two reference cars are meant to be fixed in the rules, not in their files.
+These are rules of thumb. They are tuned on the two cars above and the nine listed at the top, and will misjudge some others, so read what the tool prints, look at the pictures, and edit the file where a car needs it. The two reference cars are meant to be fixed in the rules, not in their files: the tests check their builds against settings worked out on the spot.
 
 The car needs unencrypted `.kn5` files, the standard node names above, and a driver on one side (`DRIVEREYES` in `car.ini`). Its data may be packed or not.
 

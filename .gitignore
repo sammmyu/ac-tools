@@ -8,3 +8,6 @@ __pycache__/
 # Generated output: converted cars, previews and spike results contain game/mod assets
 build/
 out/
+
+# Car settings: the converter works each one out from the car and writes it here for you to adjust
+rhd-converter/cars/*.json

@@ -18,6 +18,8 @@ looked at through a mirror and the numbers turned back at the end). What is foun
 These are rules of thumb, tuned on the cars in cars/. The file they produce is meant to be read, checked
 against the preview pictures, and edited where a car does not fit them.
 """
+import copy
+import functools
 import glob
 import io
 import json
@@ -34,6 +36,7 @@ from . import formats as F
 from .build import model_files, model_key
 from .cockpit import components, islands, world_pos
 from .driver import LEG, pose
+from .paths import ac_root
 
 ROOTS = ('COCKPIT_HR', 'COCKPIT_LR')
 WHEEL = ('STEER_HR', 'STEER_LR')
@@ -924,6 +927,17 @@ def derive(car_dir):
     cfg.update(mirror_wipers=bool(wiper_nodes), wiper_nodes=wiper_nodes, wiper_meshes=wiper_meshes,
                driver_seat_x=round(float(seat) * side, 4))
     return cfg
+
+
+@functools.lru_cache(maxsize=None)
+def _settings(car):
+    return dict(source=car, driver_dir=str(ac_root() / 'content' / 'driver'), **derive(Path(car)))
+
+
+def settings(car_dir):
+    """A car's settings as the converter takes them, worked out and never written anywhere. A second call
+    for the same car gets a copy of the first's answer."""
+    return copy.deepcopy(_settings(str(car_dir)))
 
 
 def dumps(cfg):
