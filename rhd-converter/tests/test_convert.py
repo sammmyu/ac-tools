@@ -11,13 +11,16 @@ from acrhd import formats as F
 from acrhd.build import output_name
 from acrhd.cockpit import components, in_box, world_pos
 from acrhd.driver import LEG, partner, pose
-from acrhd.paths import load_config
+from acrhd.derive import settings
+from acrhd.paths import ac_root
 
 ROOT = Path(__file__).parent.parent
-CFG = load_config(ROOT / 'cars/renault_sport_megane_rs_trophy_2012.json')
-SRC, DST = Path(CFG['source']), ROOT / 'build' / output_name(CFG)
+SRC = ac_root() / 'content' / 'cars' / 'renault_sport_megane_rs_trophy_2012'
+DST = ROOT / 'build' / (output_name(dict(source=str(SRC))) if SRC.is_dir() else 'no game')
+if not DST.exists():
+    pytest.skip('no build yet, or no game', allow_module_level=True)
+CFG = settings(SRC)                 # worked out afresh: the build must come from the same rules, not an edited file
 S = np.array([-1, 1, 1])
-pytestmark = pytest.mark.skipif(not DST.exists(), reason='no build yet')
 
 
 @pytest.fixture(scope='module')

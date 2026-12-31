@@ -1,6 +1,7 @@
-"""The settings files in cars/ are what the tool itself works out: nothing in them is tuned by hand.
+"""The rules that work a car's settings out. No settings are kept in the repo: the tool writes a car's file
+when it converts the car, and the tests work the settings out again each run.
 
-The first tests run anywhere, on made-up labels. The last needs the game's cars and is skipped without them."""
+Most tests run anywhere, on made-up pieces. The last needs the game's cars and is skipped without them."""
 import io
 import json
 from pathlib import Path
@@ -12,10 +13,8 @@ import pytest
 from acrhd import formats as F
 from acrhd.build import model_key
 from acrhd.cockpit import components, convert, islands, lettered
-from acrhd.derive import EVEN, Box, Piece, _balanced, cover, derive, dumps, glyph_mask, label_units
+from acrhd.derive import EVEN, Box, Piece, _balanced, cover, dumps, glyph_mask, label_units, settings
 from acrhd.paths import ac_root
-
-ROOT = Path(__file__).parent.parent
 
 
 def axis(yaw):
@@ -150,11 +149,14 @@ def test_a_solid_button_is_mirrored_and_its_printed_face_turned_back():
     assert not lettered(kn5, cfg, mesh, islands(mesh), whole=False).any()
 
 
-@pytest.mark.parametrize('path', sorted((ROOT / 'cars').glob('*.json')), ids=lambda p: p.stem)
-def test_settings_files_are_what_the_tool_works_out(path):
-    held = json.loads(path.read_text('utf-8'))
-    car = ac_root() / held['source']
-    if not car.is_dir():
+@pytest.mark.parametrize('car', ['bmw_m3_e92_s1', 'renault_sport_megane_rs_trophy_2012'])
+def test_settings_are_worked_out_and_come_back_from_a_file_unchanged(car):
+    """What the tool writes for a car is what it reads back, and holds the units every car has."""
+    src = ac_root() / 'content' / 'cars' / car
+    if not src.is_dir():
         pytest.skip('car not installed')
-    assert path.stem == car.name
-    assert dumps(dict(source=held['source'], driver_dir=held['driver_dir'], **derive(car))) == path.read_text('utf-8')
+    cfg = settings(src)
+    assert json.loads(dumps(cfg)) == json.loads(json.dumps(cfg))
+    assert {'wheel_column', 'cluster', 'pedals'} <= {g['name'] for g in cfg['groups']}
+    assert cfg['text_textures'] and cfg['wiper_nodes'] and cfg['interior_roots']
+    assert settings(src) == cfg and settings(src) is not cfg        # worked out once a run, handed out as copies
