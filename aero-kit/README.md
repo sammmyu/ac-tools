@@ -92,12 +92,29 @@ After every session the game writes a telemetry recording to `Documents\Assetto 
 
 It needs `EXPORT_ENTIRE_SESSION=1` under `[TELEMETRY]` in the game's `system/cfg/assetto_corsa.ini`, and about ten seconds above 90 km/h before it will give a downforce figure. The file format is undocumented: the layout and units were worked out from one recording, so treat the first real comparison as a check of the tool as well as of the car.
 
+## Splitter tunnels
+
+The splitter's "Underside" setting can make the plate ramp up ahead of each front wheel, behind the lip, like a small diffuser on each side. The lip and the outline do not change, and the tunnels cannot be seen from any normal angle.
+
+| Underside | In a kit file | What it does |
+|---|---|---|
+| Plain plate | `"plain"` | Flat, as before |
+| Tunnels under the bumper | `"tunnels"` | The ramps stop at the bumper's underside |
+| Tunnels up inside the bumper | `"cut"` | The ramps carry on up into the hollow of the bumper, as if its undertray had been cut away |
+
+- **Under the bumper** they only have the gap between the plate and the bumper to rise into: 1.8 cm on the BMW, worth about 4 kg at 200 km/h. They need "Lowered by" at 6 cm or more to do real work, and the air dam that closes that gap is then plainly visible.
+- **Inside the bumper** they get their height with the plate tucked up where it was: 8 cm on the BMW, taking the splitter from about 45 kg to about 57 kg. A column of the plate is left flat wherever the raised part would not be roofed over and walled in ahead and to the side, so nothing shows through the grille or the brake-duct openings. The tunnels' exits open into the wheel arches, where a small step in the plate can be seen ahead of the tyre from close up.
+- **Lowering the whole car does not give them more room**, because the bumper comes down with the plate. It does make the whole splitter work harder.
+
+The numbers come from the same simple duct model as the floor's diffuser, with assumed losses.
+
 ## Floor and diffuser
 
 Off by default; tick **Floor and diffuser** in the editor, or put `"floor": {"enabled": true}` in a kit file.
 
 - **Floor.** A flat plate hung just under the lowest point of the car's belly, from where the deepest splitter ends back to the tail. It is as wide as the belly and narrows to pass between the wheels.
 - **Diffuser.** The last stretch of the plate ramps up towards the tail, with fences under it. Length, angle, width, number of fences, and how far it reaches past the tail are adjustable.
+- **Flat floor only.** Set "Rear of the floor" to "Flat, no diffuser" (`"rear": "flat"` in a kit file). The plate then stays level, ends where the body above it lifts away under the tail, and has no fences; the diffuser sliders are greyed out. On its own a flat floor only takes the edge off the car's lift: about 15 kg at 200 km/h on the BMW, against about 110 kg with the diffuser.
 - **Held back automatically.** The ramp is never allowed to rise into the silencer, bumper or exhaust tips above it: a steeper angle than the car has room for is reduced, and the editor says so.
 - **Physics.** One extra aero section whose downforce depends on ground clearance: it grows as the car is lowered, peaks at about 6 to 7 cm, and collapses below about 3 cm. It acts ahead of the rear axle, so it is less rear-biased than the wing, and costs far less drag.
 

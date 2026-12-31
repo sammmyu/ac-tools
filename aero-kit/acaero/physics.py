@@ -172,6 +172,23 @@ SPLITTER_CD = np.array([(-4, 0.02), (0, 0.02), (4, 0.03)])
 # a splitter works best close to the ground and fades as it rises
 SPLITTER_GH = np.array([(0, 0), (0.02, 0.6), (0.04, 1.15), (0.06, 1.10), (0.08, 1.05), (0.10, 1.00), (0.13, 0.90),
                         (0.16, 0.75), (0.20, 0.55), (0.30, 0.30)])
+# Tunnels in the splitter are small diffusers of their own, modelled like the floor's: a ramp that lets the air
+# under the plate slow down again, so the air ahead of it runs faster and at lower pressure.
+TUNNEL_EXIT_CP = -0.05  # they empty into the wheel wells, where the pressure is close to that of the open air
+TUNNEL_HOLD = 0.6       # share of the throat's suction that the plate ahead of a tunnel, and the tunnel, hold on average
+
+
+def tunnel_cl(x):
+    """Lift coefficient the tunnels add on the splitter's plan area. x is the splitter anchor's extra (None for a
+    plain plate): tunnel_share of the span, tunnel_rise at the exit, clearance of the plate's underside."""
+    if not x or x.get('tunnel_rise', 0) <= 0:
+        return 0.0
+    ratio = 1 + x['tunnel_rise'] / max(x['clearance'], 0.02)
+    recovery = float(RAMP_EFF[0, 1]) * min(1.0, 3.0 / ratio) * (1 - 1 / ratio ** 2)
+    throat = (recovery - TUNNEL_EXIT_CP) / (1 - recovery)
+    return x['tunnel_share'] * TUNNEL_HOLD * (throat + TUNNEL_EXIT_CP)
+
+
 CANARD_RISE = 14.0      # the rise angle the canard coefficients below are for; they scale with the kit's rise
 
 
@@ -237,7 +254,9 @@ def kit_wings(car, kit, anchors):
             out.append(WingDef(angle=float(a.angle), cl=cl, cd=cd, yaw_cl_gain=-0.20, **w,
                                setup=dict(NAME='Rear wing', MIN=lo, MAX=hi, STEP=1, HELP='HELP_REAR_WING')))
         elif kind == 'splitter':
-            out.append(WingDef(angle=0.0, cl=SPLITTER_CL, cd=SPLITTER_CD, gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w))
+            more = tunnel_cl(a.extra)
+            cl, cd = (SPLITTER_CL, SPLITTER_CD) if not more else ((SPLITTER_CL + (0, more)).round(4), (SPLITTER_CD + (0, 0.1 * more)).round(4))
+            out.append(WingDef(angle=0.0, cl=cl, cd=cd, gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w))
         elif kind == 'floor':
             out.append(_floor_wing(car, a, w))
         else:

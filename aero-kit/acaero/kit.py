@@ -46,6 +46,13 @@ class Splitter:
     smooth_deg: float = 4.0
     skirt_inset: float = 0.025
     skirt_max: float = 0.12
+    underside: str = 'plain'        # one of SPLITTER_UNDERSIDES
+    tunnel_rise: float = 0.06       # how far the tunnels' roofs rise by their exits; held to what the bumper leaves room for
+
+
+# a flat plate; one that ramps up ahead of each front wheel as far as the bumper above allows; or one whose ramps go
+# on up inside the bumper, as if its undertray had been cut away for them
+SPLITTER_UNDERSIDES = ('plain', 'tunnels', 'cut')
 
 
 @dataclass
@@ -67,6 +74,7 @@ class Canards:
 @dataclass
 class Floor:
     enabled: bool = False           # off unless asked for, so kit files from before the floor existed build as they did
+    rear: str = 'diffuser'          # one of FLOOR_REARS; 'flat' ignores the five diffuser settings below
     diffuser_len: float = 0.80      # length of the ramp, measured forward from its exit under the tail
     diffuser_angle: float = 9.0     # held back automatically where the bodywork above leaves less room
     width: float = 1.0              # the diffuser's width as a share of the room between the rear tyres
@@ -75,6 +83,9 @@ class Floor:
     drop: float = 0.0               # + lowers the floor below the automatically found height
     thickness: float = 0.006
     inset: float = 0.03             # how far the floor's edge stays inside the sills and the wheel wells
+
+
+FLOOR_REARS = ('diffuser', 'flat')    # the plate ramps up under the tail, or stays level and stops just short of it
 
 
 @dataclass

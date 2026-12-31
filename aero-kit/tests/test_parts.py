@@ -121,7 +121,11 @@ def test_canards_sit_on_the_bumper(fit, built):
 
 
 def test_meshes_are_symmetric_closed_and_outward(built):
-    for m in built.meshes:
+    solid(built.meshes)
+
+
+def solid(meshes):
+    for m in meshes:
         p, n, tri = m.pos.astype('f8'), m.normal.astype('f8'), m.idx.reshape(-1, 3)
         d, _ = cKDTree(p).query(p * (-1, 1, 1))
         assert d.max() < 2e-3, f'{m.name} left/right'
@@ -477,10 +481,10 @@ def floor_only(**settings):
     return kit
 
 
-def clear_of_the_body(fit, mesh, tol=0.004):
-    """No sampled vertex of the part is inside the bodywork above it."""
-    p = mesh.pos.astype('f8') * fit.rot
-    for x, y, z in p[::17]:
+def clear_of_the_body(fit, mesh, tol=0.004, step=17):
+    """No sampled vertex of the part (or of the car-frame points given) is inside the bodywork above it."""
+    p = mesh if isinstance(mesh, np.ndarray) else mesh.pos.astype('f8') * fit.rot
+    for x, y, z in p[::step]:
         hit = fit.soup.cast((x, fit.ground_y - 0.5, z), (0, 1, 0))
         if hit and hit[0][1] < y - tol:
             return False
@@ -554,3 +558,133 @@ def test_belly_scan_is_kept(fit):
     t = time.perf_counter()
     P.generate(fit, floor_only(diffuser_angle=5.0))
     assert time.perf_counter() - t < 0.5, 'moving a slider must not rescan the underside'
+
+
+def test_flat_floor_without_a_diffuser(fit, built):
+    r = P.generate(fit, floor_only(rear='flat', diffuser_angle=14.0, strakes=6, width=0.5, overhang=0.12))
+    log, a = r.log['floor'], r.anchors['floor']
+    p = r.meshes[0].pos.astype('f8') * fit.rot
+    assert r.problems == [] and a.angle == 0 and log['fences'] == 0 and a.extra['fences'] == 0
+    assert np.ptp(p[:, 1]) == pytest.approx(Kit().floor.thickness, abs=1e-4), 'level from end to end'
+    tail, end = fit.soup.lo[:, 2].min(), p[:, 2].min()
+    assert tail + P.FLAT_SHORT - 1e-3 <= end < fit.rear_axle_z - 0.2, 'runs on past the rear axle, and stops short of the tail'
+    above = lambda z: fit.soup.cast((0.0, fit.ground_y - 0.5, z), (0, 1, 0))
+    assert above(end + 0.03)[0][1] - log['plate_top_y'] <= P.FLAT_COVER + 0.02, 'its end is tucked under the body'
+    if end > tail + 0.15:
+        gone = above(end - 0.12)
+        assert gone is None or gone[0][1] - log['plate_top_y'] > P.FLAT_COVER, 'and it ends where the body lifts away'
+    assert log['z_kick'] == pytest.approx(max(fit.rear_axle_z - fit.tyre_r, end + 0.1), abs=1e-3), 'narrow until clear of the rear tyres'
+    assert log['diffuser_half_width'] == pytest.approx(built.log['floor']['diffuser_half_width'], abs=1e-6), 'full width: the diffuser\'s width setting is ignored'
+    assert log['exit_height'] == pytest.approx(log['ground_clearance']) and clear_of_the_body(fit, r.meshes[0])
+    assert len(p) < len(by_kind(built)['floor'].pos), 'no fences'
+    ramped = built.anchors['floor']
+    assert a.pos[1] == ramped.pos[1] and a.span * a.chord == pytest.approx(ramped.span * ramped.chord, rel=0.08)
+    with pytest.raises(AssertionError, match='must be one of diffuser, flat'):
+        P.generate(fit, floor_only(rear='stepped'))
+
+
+# ------------------------------------------------------------------ splitter tunnels
+
+def raised(fit, mesh, by=0.003):
+    """The part of a tunnelled splitter's plate that is lifted clear of the plain plate's level."""
+    plate = (mesh.pos.astype('f8') * fit.rot)[:13 * 121 * 2]    # its two skins; the air dam reaches into the bumper by design
+    return plate, plate[plate[:, 1] > plate[:, 1].min() + Kit().splitter.thickness + by]
+
+
+def under_the_bumper(fit, pts, level, tol=0.002):
+    """Every third point is below whatever bodywork lies above `level`, the top of the plain plate there."""
+    for x, y, z in pts[::3]:
+        hit = fit.soup.cast((x, level + 1e-4, z), (0, 1, 0))
+        if hit is None or hit[0][1] < y - tol:
+            return False
+    return True
+
+
+def tunnelled(**settings):
+    kit = Kit()
+    kit.wing.enabled = kit.canards.enabled = False
+    kit.splitter.underside = 'tunnels'
+    for k, v in settings.items():
+        setattr(kit.splitter, k, v)
+    return kit
+
+
+def test_tunnels_ramp_up_ahead_of_the_wheels(fit, built):
+    plain = by_kind(built)['splitter']
+    r = P.generate(fit, tunnelled(drop=0.06))
+    log, a, m = r.log['splitter'], r.anchors['splitter'], r.meshes[0]
+    p, q = m.pos.astype('f8') * fit.rot, Kit().splitter
+    assert r.problems == [] and log['tunnel_rise'] == q.tunnel_rise, 'lowered 6 cm there is room for the full height'
+    solid(r.meshes)
+    low = p[:, 1].min()
+    assert low - fit.ground_y == pytest.approx(log['ground_clearance'], abs=1e-4)
+    plate, up = raised(fit, m)
+    assert plate[:, 1].max() - low == pytest.approx(q.thickness + q.tunnel_rise, abs=1e-3)
+    assert len(up) > 200 and under_the_bumper(fit, up, low + q.thickness), 'the tunnels stay under the bumper: nothing shows from outside'
+    assert np.abs(up[:, 0]).min() > fit.half_track - 0.32 and up[:, 2].max() < plate[:, 2].max() - 0.08, 'ahead of the wheels, behind the lip'
+    back = plate[plate[:, 2] < plate[:, 2].min() + 0.01]
+    centre, outer = back[np.abs(back[:, 0]) < 0.3], back[np.abs(np.abs(back[:, 0]) - fit.half_track) < 0.25]
+    assert np.ptp(centre[:, 1]) == pytest.approx(q.thickness, abs=1e-4), 'level between the tunnels'
+    assert outer[:, 1].max() - low - q.thickness == pytest.approx(q.tunnel_rise, abs=2e-3), 'raised by the tunnel height ahead of each wheel'
+    lip = plate[plate[:, 2] > plate[:, 2].max() - 0.05]
+    assert np.ptp(lip[:, 1]) == pytest.approx(q.thickness, abs=1e-4), 'the leading edge stays level'
+    assert np.abs(p[:, 0]).max() == pytest.approx(np.abs(plain.pos[:, 0]).max(), abs=1e-3) and p[:, 2].max() == pytest.approx(plain.pos[:, 2].max(), abs=1e-3), 'same outline as the plain plate'
+    x = a.extra
+    assert x['tunnel_rise'] == q.tunnel_rise and 0.15 < x['tunnel_share'] < 0.6 and x['clearance'] == pytest.approx(log['ground_clearance'])
+    assert 0.1 < log['tunnel_width_each'] < 0.5 and P.TUNNEL_MIN <= log['tunnel_len_max'] <= P.TUNNEL_LEN + 1e-9
+
+
+def test_tunnels_are_held_by_the_bumper(fit, built):
+    r = P.generate(fit, tunnelled(tunnel_rise=0.10))
+    rise = r.anchors['splitter'].extra['tunnel_rise']
+    assert 0.01 <= rise < 0.10 and r.problems == [f'splitter: the tunnels are held to {rise * 100:.1f} cm by the bumper above them']
+    plate, up = raised(fit, r.meshes[0])
+    assert len(up) > 100 and under_the_bumper(fit, up, plate[:, 1].min() + Kit().splitter.thickness)
+    lower = P.generate(fit, tunnelled(tunnel_rise=0.10, drop=0.05))
+    assert rise + 0.03 < lower.anchors['splitter'].extra['tunnel_rise'] <= rise + 0.05 + 1e-3, 'lowering the plate opens up room above it'
+    high = P.generate(fit, tunnelled(drop=-0.03))
+    assert high.anchors['splitter'].extra is None and 'too close above the splitter' in high.problems[0] and len(high.meshes) == 1
+    assert len(high.meshes[0].pos) == len(by_kind(built)['splitter'].pos), 'no room at all: the plain plate is made'
+
+
+def test_plain_splitter_is_unchanged_by_the_tunnel_settings(fit, built):
+    kit = Kit()
+    kit.splitter.tunnel_rise = 0.09
+    r = P.generate_part(fit, kit, 'splitter')
+    assert np.array_equal(r.meshes[0].pos, by_kind(built)['splitter'].pos) and r.anchors['splitter'].extra is None
+    with pytest.raises(AssertionError, match='must be one of plain, tunnels, cut'):
+        P.generate(fit, tunnelled(underside='slots'))
+
+
+def test_tunnels_cut_into_the_bumper_get_their_height_without_lowering(fit, built):
+    held = P.generate(fit, tunnelled())
+    r = P.generate(fit, tunnelled(underside='cut'))
+    log, a, m = r.log['splitter'], r.anchors['splitter'], r.meshes[0]
+    q = Kit().splitter
+    assert r.problems == [] and log['tunnel_rise'] == q.tunnel_rise > 2 * held.log['splitter']['tunnel_rise']
+    assert log['ground_clearance'] == pytest.approx(built.log['splitter']['ground_clearance']), 'the plate hangs no lower'
+    solid(r.meshes)
+    plain = by_kind(built)['splitter'].pos
+    assert np.abs(m.pos[:, 0]).max() == pytest.approx(np.abs(plain[:, 0]).max(), abs=1e-3) and m.pos[:, 2].max() == pytest.approx(plain[:, 2].max(), abs=1e-3)
+    plate, up = raised(fit, m)
+    assert plate[:, 1].max() - plate[:, 1].min() == pytest.approx(q.thickness + q.tunnel_rise, abs=1e-3) and len(up) > 200
+    # the raised plate is through the bumper's underside skin, and inside it: roofed over, and walled in ahead of it
+    # and to the side everywhere but at its exit into the wheel arch
+    level = plate[:, 1].min() + q.thickness
+    skin = lambda x, z: fit.soup.cast((x, level + 1e-4, z), (0, 1, 0))[0][1]
+    inside = np.array([p for p in up[::3] if p[1] > skin(p[0], p[2]) + 0.003])
+    assert len(inside) > 20, 'this car has less room under its bumper than the tunnels take'
+    exit_z = plate[:, 2].min()
+    for x, y, z in inside[inside[:, 2] > exit_z + 0.05]:
+        assert fit.soup.cast((x, y, z), (0, 1, 0)) is not None, 'roofed over'
+        for d in ((0, 0, 1), (np.sign(x), 0, 0)):
+            assert fit.soup.cast((x, y, z), d) is not None, f'open to the outside at {x:.2f}, {y:.2f}, {z:.2f}'
+    assert a.extra['tunnel_rise'] == q.tunnel_rise and a.extra['tunnel_share'] == pytest.approx(held.anchors['splitter'].extra['tunnel_share'], rel=0.3)
+
+
+def test_cut_tunnels_trade_width_for_height_only_when_it_pays(fit):
+    tall = P.generate(fit, tunnelled(underside='cut', tunnel_rise=0.10))
+    x6, x10 = (P.generate(fit, tunnelled(underside='cut', tunnel_rise=h)).anchors['splitter'].extra for h in (0.06, 0.10))
+    assert x10['tunnel_rise'] >= x6['tunnel_rise'] and x10['tunnel_share'] * x10['tunnel_rise'] >= x6['tunnel_share'] * x6['tunnel_rise'] - 1e-9
+    if x10['tunnel_rise'] < 0.10 - 1e-4:
+        assert 'by the space inside the bumper' in tall.problems[0]

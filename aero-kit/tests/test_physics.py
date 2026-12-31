@@ -274,3 +274,28 @@ def test_floor_survives_apply(files, car):
     for a, b in zip(physics.balance(physics.CarAero.from_data(out)), physics.balance(car, wings)):
         for key in ('drag_n', 'down_kg', 'front_kg', 'rear_kg'):
             assert a[key] == pytest.approx(b[key], rel=3e-3, abs=0.1)
+
+
+def test_flat_floor_makes_little_downforce(car):
+    stock = at200(physics.balance(car))
+    down = lambda a: at200(physics.balance(car, physics.kit_wings(car, floor_kit(), {'floor': a})))['down_kg'] - stock['down_kg']
+    flat = down(floor_anchor(angle=0.0, fences=0))
+    assert 5 < flat < 0.3 * down(floor_anchor()), 'without a ramp to pull air through, the floor only takes the edge off the lift'
+
+
+# ---------------------------------------------------------------- splitter tunnels
+
+def test_tunnels_add_front_downforce(car):
+    tunnel = lambda **x: physics.tunnel_cl(dict(dict(tunnel_share=0.36, tunnel_rise=0.06, clearance=0.08), **x))
+    assert physics.tunnel_cl(None) == 0 and tunnel(tunnel_rise=0.0) == 0
+    assert 0.05 < tunnel() < 0.3, 'a useful share of the plain plate\'s 0.42, not a multiple of it'
+    assert tunnel(tunnel_rise=0.02) < tunnel() and tunnel(clearance=0.14) < tunnel() < tunnel(clearance=0.06)
+    assert tunnel(tunnel_share=0.2) < tunnel()
+    plain, = physics.kit_wings(car, Kit(), {'splitter': ANCHORS['splitter']})
+    a = ANCHORS['splitter']
+    cut, = physics.kit_wings(car, Kit(), {'splitter': Anchor(a.pos, a.span, a.chord, 0.0, dict(tunnel_share=0.36, tunnel_rise=0.06, clearance=0.08))})
+    assert np.array_equal(plain.cl, physics.SPLITTER_CL) and np.array_equal(plain.cd, physics.SPLITTER_CD)
+    assert (cut.cl[:, 1] - plain.cl[:, 1]) == pytest.approx(tunnel(), abs=1e-4) and (cut.cd[:, 1] > plain.cd[:, 1]).all()
+    stock = at200(physics.balance(car))
+    gain = lambda w: at200(physics.balance(car, [w]))['front_kg'] - stock['front_kg']
+    assert 1.1 * gain(plain) < gain(cut) < 2.0 * gain(plain)
