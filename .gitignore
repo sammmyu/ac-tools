@@ -11,3 +11,6 @@ out/
 
 # Car settings: the converter works each one out from the car and writes it here for you to adjust
 rhd-converter/cars/*.json
+
+# A tool kept on this machine only, not part of this repo
+car-builder/
