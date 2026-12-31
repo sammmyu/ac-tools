@@ -40,3 +40,9 @@ def load_config(path):
     for key in ('source', 'driver_dir'):
         cfg[key] = str(root / cfg[key])
     return cfg
+
+
+def car_dir(car):
+    """A car's folder, from its name (looked up in the game's cars folder) or a path to it."""
+    p = Path(car)
+    return p if p.is_dir() else ac_root() / 'content' / 'cars' / p.name

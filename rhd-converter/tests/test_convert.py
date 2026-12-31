@@ -1,4 +1,4 @@
-"""Numeric checks on a finished build. Run `python -m acrhd cars/megane_rs_trophy_2012.json` first."""
+"""Numeric checks on a finished build. Run `python -m acrhd renault_sport_megane_rs_trophy_2012` first."""
 import json
 import re
 from fnmatch import fnmatch
@@ -9,14 +9,18 @@ import pytest
 
 from acrhd import formats as F
 from acrhd.build import output_name
+from acrhd.cockpit import components, in_box, world_pos
 from acrhd.driver import LEG, partner, pose
-from acrhd.paths import load_config
+from acrhd.derive import settings
+from acrhd.paths import ac_root
 
 ROOT = Path(__file__).parent.parent
-CFG = load_config(ROOT / 'cars/megane_rs_trophy_2012.json')
-SRC, DST = Path(CFG['source']), ROOT / 'build' / output_name(CFG)
+SRC = ac_root() / 'content' / 'cars' / 'renault_sport_megane_rs_trophy_2012'
+DST = ROOT / 'build' / (output_name(dict(source=str(SRC))) if SRC.is_dir() else 'no game')
+if not DST.exists():
+    pytest.skip('no build yet, or no game', allow_module_level=True)
+CFG = settings(SRC)                 # worked out afresh: the build must come from the same rules, not an edited file
 S = np.array([-1, 1, 1])
-pytestmark = pytest.mark.skipif(not DST.exists(), reason='no build yet')
 
 
 @pytest.fixture(scope='module')
@@ -117,8 +121,9 @@ def test_geometry():
 def test_no_text_is_mirrored():
     """Every triangle with a readable texture keeps its UV handedness (as seen from its front side)."""
     a, b = (F.read_kn5(d / f'{d.name}.kn5') for d in (SRC, DST))
+    gone = [np.array(bx) for g in CFG['groups'] if g.get('action') == 'remove' for bx in g['boxes']]
     checked = 0
-    for (n, _, p), (m, _, _) in zip(a.root.walk(), b.root.walk()):
+    for (n, w, p), (m, _, _) in zip(a.root.walk(), b.root.walk()):
         if n.cls != 2 or not any(q.name in CFG['interior_roots'] or q.name == 'MIRROR_C' for q in p):
             continue
         if not any(fnmatch(a.materials[n.material][2].get('txDiffuse', ''), t) for t in CFG['text_textures']):
@@ -131,7 +136,11 @@ def test_no_text_is_mirrored():
             d = e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]
             return np.sign(np.where(np.abs(d) < 1e-7, 0, d))  # winding already follows the front side
         s, r = uv_sign(n), uv_sign(m)
-        assert np.all((s == r) | (s == 0) | (r == 0)), n.name
+        if len(s) != len(r):        # a piece was taken out (the footrest's plate): the rest keeps its order
+            pos, comp = world_pos(n, w), components(n)
+            out = np.isin(comp, [c for c in range(comp.max() + 1) if any(in_box(pos[comp == c], bx) for bx in gone)])
+            s = s[~out[n.idx.reshape(-1, 3)[:, 0]]]
+        assert len(s) == len(r) and np.all((s == r) | (s == 0) | (r == 0)), n.name
         checked += len(s)
     assert checked > 1000
 
