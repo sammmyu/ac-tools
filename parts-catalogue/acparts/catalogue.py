@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).parent.parent / 'catalogue'
-CATEGORIES = ('coilovers', 'tyres', 'weight', 'power')
+CATEGORIES = ('coilovers', 'anti_roll_bars', 'tyres', 'weight', 'power')
 # how far a number can be trusted: a maker's own document, a dealer's listing or several owners agreeing, one
 # owner's word, and this tool's own estimate
 CONFIDENCE = ('high', 'medium', 'low', 'estimate')
@@ -39,6 +39,7 @@ def _read(path):
 @dataclass
 class Catalogue:
     coilovers: dict
+    anti_roll_bars: dict
     tyres: dict
     weight: dict
     power: dict

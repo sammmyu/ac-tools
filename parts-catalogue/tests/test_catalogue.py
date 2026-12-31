@@ -11,6 +11,10 @@ def test_the_catalogue_loads_with_every_number_sourced():
     cat = catalogue.load()
     assert [p['id'] for p in cat.coilovers['parts']] == ['street', 'clubsport', 'track']
     assert [p['id'] for p in cat.weight['parts']] == ['full', 'clubsport', 'gutted']
+    assert [p['id'] for p in cat.anti_roll_bars['parts']] == ['street', 'track']
+    for bar in cat.anti_roll_bars['parts']:
+        for fit in bar['fitments'].values():
+            assert all(fit[a]['holes'] == sorted(fit[a]['holes']) and fit[a]['holes'][0] > 1 for a in ('front', 'rear')), 'softest first'
     assert {p['short'] for p in cat.tyres['parts']} == {'A52', 'AD9'}
     for tier in cat.coilovers['parts']:
         assert tier['frequency_hz']['confidence'] == 'estimate', 'the tier targets are this tool\'s own'

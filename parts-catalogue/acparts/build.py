@@ -150,7 +150,9 @@ def summary(report):
         out += [_row(f'{axle} wheel rate', x['rate'] / 1000, y['rate'] / 1000, 'N/mm', 1),
                 _row(f'{axle} ride frequency', x['frequency'], y['frequency'], 'Hz', 2),
                 _row(f'{axle} ride height', x['height_mm'], y['height_mm'], 'mm against design'),
-                _row(f'{axle} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm')]
+                _row(f'{axle} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm'),
+                _row(f'{axle} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1)]
+    out.append(_row('roll stiffness at the front', 100 * a['roll_front_share'], 100 * b['roll_front_share'], '%'))
     out.append('  tyres: ' + ', '.join(n + (' (fitted)' if i == b['default_compound'] else '') for i, n in enumerate(b['compounds'])))
     return '\n'.join(out)
 
@@ -174,6 +176,11 @@ def describe(report):
         out.append(f'coilovers: {c["name"]}, {how}')
         clicks = ', '.join(f'{k} {v}' for k, v in c['clicks'].items())
         out.append(f'  pit menu: ride height and {clicks} (clicks from full soft)')
+    if 'anti_roll_bars' in p:
+        out.append(f'anti-roll bars: {p["anti_roll_bars"]["name"]}')
+        for axle, x in p['anti_roll_bars']['axles'].items():
+            how = f'as the {x["basis"]["based_on"]}' if x['basis']['kind'] == 'real bar' else "derived from the car's own bar"
+            out.append(f'  {axle}: {x["was"] / 1000:g} to {x["rate"] / 1000:g} N/mm on hole {x["hole"] + 1} of {x["holes"]}, {how}')
     if 'power' in p:
         w = p['power']
         out.append(f'power: {w["percent"]:+g}% on the torque curve' + (f', clutch uprated to {w["clutch_nm"]} Nm' if 'clutch_nm' in w else ''))

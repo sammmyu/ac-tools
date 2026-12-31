@@ -4,7 +4,7 @@ import math
 import pytest
 
 from acparts import catalogue
-from acparts.car import Car, compounds, facts, ini, num, pit_entry, text
+from acparts.car import Car, bars, compounds, facts, ini, num, pit_entry, text
 from acparts.parts import Build, apply, card, default_clicks
 
 from conftest import CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
@@ -43,6 +43,7 @@ def test_the_car_passed_in_is_left_alone_and_the_same_build_gives_the_same_car(f
 
 def test_a_build_survives_saving(tmp_path):
     b = Build(coilovers=dict(part='track', ride_height_mm=[-10, -5], clicks=dict(rebound=14)), tyres=['yokohama-advan-neova-ad09'],
+              anti_roll_bars=dict(part='track', holes=[None, 2]),
               weight='clubsport', power=7.5, suffix='cs')
     b.save(tmp_path / 'b.json')
     assert Build.load(tmp_path / 'b.json') == b
@@ -264,6 +265,70 @@ def test_fitting_a_softer_kit_than_the_car_has_is_said():
     stiff['suspensions.ini'] = stiff['suspensions.ini'].replace(b'SPRING_RATE=60000', b'SPRING_RATE=160000').replace(b'SPRING_RATE=45000', b'SPRING_RATE=120000')
     _, report = fit(stiff, name=OTHER, coilovers=dict(part='street'))
     assert any('already stiffer' in n for n in report['notes'])
+
+
+# ---------------------------------------------------------------- anti-roll bars
+
+def test_on_a_known_car_each_hole_is_as_much_stiffer_than_stock_as_the_bars_maker_says(files):
+    out, report = fit(files, anti_roll_bars=dict(part='track', holes=[0, 2]))
+    assert changed(files, out) == ['setup.ini', 'suspensions.ini']
+    assert bars(out) == dict(front=30400, rear=13440), '+52% on 20000 and +92% on 7000'
+    done = report['parts']['anti_roll_bars']['axles']
+    assert done['front']['basis'] == dict(kind='real bar', based_on='Hotchkis Sport (22839)', bar='32 mm hollow with a 4 mm wall; 295 to 435 lb/in')
+    assert (done['front']['softest'], done['front']['stiffest'], done['front']['holes']) == (30400, 44800, 4)
+    assert facts(out)['arb'] == bars(out) and 'SPRING_RATE=60000' in text(out, 'suspensions.ini'), 'the springs are not touched'
+
+
+def test_on_any_other_car_the_cars_own_bars_are_scaled_by_the_tiers_figures(files):
+    out, report = fit(files, name=OTHER, anti_roll_bars=dict(part='street', holes=[2, 1]))
+    assert bars(out) == dict(front=32000, rear=9450), 'x1.6 and x1.35'
+    assert report['parts']['anti_roll_bars']['axles']['rear']['basis'] == dict(kind='derived')
+
+
+@pytest.mark.parametrize('part, holes', [('street', (3, 2)), ('track', (4, 3))])
+def test_the_pit_menu_gets_a_step_for_every_hole_with_the_car_on_the_one_chosen(files, part, holes):
+    for at in ([0, 0], [holes[0] - 1, holes[1] - 1]):
+        out, _ = fit(files, anti_roll_bars=dict(part=part, holes=at))
+        setup = text(out, 'setup.ini')
+        assert setup.startswith(text(files, 'setup.ini').rstrip('\r\n')), 'the menu the car came with is untouched'
+        for axle, sec, n, hole in (('front', 'FRONT', holes[0], at[0]), ('rear', 'REAR', holes[1], at[1])):
+            lo, hi, step = pit_entry(setup, f'ARB_{sec}')
+            assert (hi - lo) / step == n - 1 and (bars(out)[axle] - lo) / step == hole
+        entry = ini(setup)['ARB_REAR']
+        assert (entry['TAB'], entry['POS_X'], entry['POS_Y'], entry['HELP']) == ('SUSPENSIONS', '0.5', '8', 'HELP_REAR_ARB')
+
+
+def test_either_end_can_keep_the_bar_the_car_came_with(files):
+    out, report = fit(files, anti_roll_bars=dict(part='track', holes=[None, 2]))
+    assert bars(out) == dict(front=20000, rear=13440) and 'ARB_FRONT' not in ini(text(out, 'setup.ini'))
+    assert list(report['parts']['anti_roll_bars']['axles']) == ['rear']
+    assert facts(out)['roll_front_share'] < facts(files)['roll_front_share'], 'a stiffer rear bar alone moves the balance rearwards'
+
+
+def test_the_front_share_of_roll_stiffness_counts_a_bar_twice_over_at_each_wheel(files):
+    assert facts(files)['roll_front_share'] == pytest.approx((60 + 40) / (60 + 40 + 45 + 14))
+    stiff, _ = fit(files, coilovers=dict(part='clubsport'))
+    assert facts(stiff)['roll_front_share'] > 0.7, 'stiffer front springs over softer rear ones push it forwards'
+
+
+def test_a_hole_the_bar_does_not_have_is_refused(files):
+    with pytest.raises(AssertionError, match='4 holes'):
+        fit(files, anti_roll_bars=dict(part='track', holes=[4, 0]))
+    with pytest.raises(AssertionError, match='may not have'):
+        Build.from_dict(dict(anti_roll_bars=dict(part='track', hole=1)))
+
+
+def test_a_car_with_no_bar_at_one_end_gets_none_there_and_one_with_a_menu_keeps_its_place():
+    none = data()
+    none['suspensions.ini'] = none['suspensions.ini'].replace(b'REAR=7000', b'REAR=0')
+    out, report = fit(none, anti_roll_bars=dict(part='street'))
+    assert bars(out) == dict(front=27200, rear=0) and 'no rear anti-roll bar' in report['notes'][0]
+    race = data(setup=SETUP + '\n[ARB_FRONT]\nTAB=SUSPENSIONS\nNAME=Front bar\nMIN=10000\nMAX=40000\nSTEP=5000\nPOS_X=0.5\nPOS_Y=0\n')
+    out, _ = fit(race, anti_roll_bars=dict(part='street', holes=[1, 0]))
+    entry = ini(text(out, 'setup.ini'))['ARB_FRONT']
+    assert entry['NAME'] == 'Front bar' and pit_entry(text(out, 'setup.ini'), 'ARB_FRONT') == (27200, 31800, 2300)
+    assert bars(out)['front'] == 29500
+    assert text(out, 'setup.ini').count('[ARB_FRONT]') == 1
 
 
 # ---------------------------------------------------------------- the showroom card

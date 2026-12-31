@@ -4,6 +4,7 @@
   "cars": ["bmw_m3_e92", "bmw_m3_e92_*"],
   "sources": {
     "motion-ratios": {"title": "m3post wheel-rate thread and the community spreadsheet it cites", "url": "https://www.m3post.com/forums/showthread.php?p=26964064"},
+    "stock-bars": {"title": "Turner Motorsport's E90/E92 sway bar page (front) and Global Parts' listing of BMW part 33552283655 (rear)", "url": "https://globalparts.co.uk/sway-bars-links-bushings/2283655/bmw-3-series-e90-e92-m3-rear-axle-stabilizer-anti-roll-bar-d-22-5mm-2283785"},
     "tirerack-2024": {"title": "Tire Rack 2024 Extreme Performance test 5 part 2, BMW M2", "url": "https://www.tirerack.com/tires/tests/testDisplay.jsp?ttid=332"}
   },
   "motion_ratio": {
@@ -12,6 +13,12 @@
     "rear_spring_stock_position": 0.576,
     "rear_damper": 0.82,
     "source": "motion-ratios", "confidence": "medium"
+  },
+  "anti_roll_bars": {
+    "about": "The stock bars of the coupe and saloon, for reference only: no wall thickness is published for either, so a fitted bar's stiffness comes from its maker's own figure against stock, not from the diameters. The convertible's bars are thicker (28 and 23.6 mm).",
+    "front": "26.5 mm hollow",
+    "rear": "22.5 mm",
+    "source": "stock-bars", "confidence": "medium"
   },
   "compounds": {
     "about": "Which class of real tyre each compound the car ships with stands for. The step between the two Kunos compounds (4%) matches the published Pilot Sport 4S to A052 gap (5%).",

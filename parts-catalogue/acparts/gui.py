@@ -13,9 +13,9 @@ from acrhd.paths import ac_root
 
 from . import build as B
 from . import catalogue
-from .car import Car, compounds, text
+from .car import Car, bars, compounds, text
 from .catalogue import CATEGORIES
-from .parts import HEIGHT_RANGE, Build, apply, default_clicks, reference, size_made, wheel_rates
+from .parts import HEIGHT_RANGE, Build, apply, bar_holes, default_clicks, reference, size_made, wheel_rates
 
 LOAD, SAVE = 'Load build…', 'Save build…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
@@ -216,6 +216,8 @@ class Window(QtWidgets.QMainWindow):
         b = self.build
         if category == 'coilovers':
             return self.cat.part('coilovers', b.coilovers['part'])['name'] if b.coilovers else 'As the car came'
+        if category == 'anti_roll_bars':
+            return self.cat.part(category, b.anti_roll_bars['part'])['name'] if b.anti_roll_bars else 'As the car came'
         if category == 'tyres':
             return ', '.join(self.cat.part('tyres', t)['name'] for t in b.tyres) or 'As the car came'
         if category == 'weight':
@@ -243,16 +245,17 @@ class Window(QtWidgets.QMainWindow):
         if c == 'power':
             self.power.setValue(round(self.build.power))
         else:
-            parts = ([None] if c == 'coilovers' else []) + doc['parts']
+            parts = ([None] if c in ('coilovers', 'anti_roll_bars') else []) + doc['parts']
+            stock = 'its own springs and dampers' if c == 'coilovers' else 'its own bars'
             for p in parts:
-                item = QtWidgets.QListWidgetItem('As the car came\n    its own springs and dampers' if p is None
-                                                 else f'{p["name"]}\n    {p["summary"]}')
+                item = QtWidgets.QListWidgetItem(f'As the car came\n    {stock}' if p is None else f'{p["name"]}\n    {p["summary"]}')
                 item.setData(QtCore.Qt.UserRole, p and p['id'])
                 if c == 'tyres':
                     item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
                     item.setCheckState(QtCore.Qt.Checked if p['id'] in self.build.tyres else QtCore.Qt.Unchecked)
                 self.cards.addItem(item)
             now = {'coilovers': self.build.coilovers and self.build.coilovers['part'], 'weight': self.build.weight,
+                   'anti_roll_bars': self.build.anti_roll_bars and self.build.anti_roll_bars['part'],
                    'tyres': (self.build.tyres or [doc['parts'][0]['id']])[0]}[c]
             self.cards.setCurrentRow(next(i for i in range(self.cards.count()) if self.cards.item(i).data(QtCore.Qt.UserRole) == now))
         self.loading = False
@@ -265,6 +268,8 @@ class Window(QtWidgets.QMainWindow):
         part = self.cards.item(row).data(QtCore.Qt.UserRole)
         if self.category == 'coilovers':
             self.build.coilovers = dict(part=part) if part else None
+        elif self.category == 'anti_roll_bars':
+            self.build.anti_roll_bars = dict(part=part) if part else None
         elif self.category == 'weight':
             self.build.weight = part
         self.refresh()
@@ -304,7 +309,7 @@ class Window(QtWidgets.QMainWindow):
         part = self.cat.part(c, part_id) if part_id else None
         head, rows, note = getattr(self, f'{c}_detail')(doc, part)
         self.detail.setHtml(f'<h3>{esc(head)}</h3><p>{esc(doc["about"])}</p>{table(rows)}' + ''.join(f'<p>{esc(n)}</p>' for n in note))
-        self.draw_settings(part if c == 'coilovers' else None)
+        self.draw_settings(c, part)
 
     def coilovers_detail(self, doc, part):
         if part is None:
@@ -331,6 +336,32 @@ class Window(QtWidgets.QMainWindow):
         return part['name'], rows, ['Damping keeps the share of critical damping the car came with, on the new springs. '
                                     f'A real kit of this kind has camber top mounts: {part["camber_mounts"]}. '
                                     'They are not modelled; the car keeps the camber range it has.']
+
+    def anti_roll_bars_detail(self, doc, part):
+        if part is None:
+            return 'As the car came', [], ['The car keeps its own anti-roll bars.']
+        own, rows = bars(self.files), []
+        for axle in ('front', 'rear'):
+            holes, basis = bar_holes(part, self.profile, axle)
+            name, n = axle.capitalize(), len(holes)
+            if basis['kind'] == 'real bar':
+                fit, stock = part['fitments'][self.profile['platform']], self.profile.get('anti_roll_bars')
+                rows += [(f'{name} bar', f'{esc(basis["bar"])}<br>as the {esc(fit["based_on"])}', self.source(doc, fit[axle])),
+                         (f'{name} stiffness', ', '.join(f'{100 * (h - 1):+.0f}%' for h in holes) + ' over the stock bar, hole by hole',
+                          self.source(doc, fit[axle]))]
+                if stock:
+                    rows.append((f'{name} bar, stock', esc(stock[axle]), self.source(self.profile, stock)))
+            else:
+                rows.append((f'{name} stiffness', f"{100 * (holes[0] - 1):+.0f}% to {100 * (holes[-1] - 1):+.0f}% over the car's own bar, "
+                             f'in {n} holes', self.source(doc, part['stiffness'])))
+            if own[axle]:
+                rows.append((f'{name}, on this car', f'{own[axle] / 1000:g} → {own[axle] * holes[0] / 1000:.1f}'
+                             + (f' to {own[axle] * holes[-1] / 1000:.1f}' if n > 1 else '') + ' N/mm', 'worked out from the car\'s own bar'))
+            else:
+                rows.append((f'{name}, on this car', 'the car has no bar here, so none is fitted', ''))
+        return part['name'], rows, ['Either end can be left as the car came, to move the balance: a stiffer rear bar alone makes '
+                                    'the car turn more, a stiffer front bar alone less. The pit menu takes equal steps, so holes '
+                                    'between the softest and the stiffest are spread evenly.']
 
     def tyres_detail(self, doc, part):
         cars = compounds(text(self.files, 'tyres.ini'))
@@ -366,15 +397,34 @@ class Window(QtWidgets.QMainWindow):
         self.power_label.setText(f'<h3>{self.build.power:+g}%</h3>' + (f'{b[0]:.0f} → {b[1]:.0f} hp at the wheels' if b else ''))
         return 'Power', rows, ['A rough guide to what each figure stands for, not researched.']
 
-    def draw_settings(self, part):
-        """The fitted coilovers' ride height and clicks. These rows only exist for the kit that is on the car."""
+    def draw_settings(self, category, part):
+        """The fitted coilovers' ride height and clicks, or the fitted bars' holes. These rows only exist for the
+        part that is on the car."""
         while self.form.rowCount():
             self.form.removeRow(0)
-        on = bool(part and self.build.coilovers and self.build.coilovers['part'] == part['id'])
+        c = getattr(self.build, category, None) if category in ('coilovers', 'anti_roll_bars') else None
+        on = bool(part and c and c['part'] == part['id'])
         self.settings.setVisible(on)
         if not on:
             return
-        c = self.build.coilovers
+        if category == 'anti_roll_bars':
+            at = list(c.get('holes') or [0, 0])
+
+            def hole(i):
+                def changed(v):
+                    at[i] = v - 1 if v else None
+                    c['holes'] = at
+                    self.refresh()
+                return changed
+
+            for i, axle in enumerate(('front', 'rear')):
+                n = len(bar_holes(part, self.profile, axle)[0])
+                s = QtWidgets.QSpinBox(minimum=0, maximum=n, prefix='hole ', suffix=f' of {n}, 1 the softest')
+                s.setSpecialValueText("the car's own bar")
+                s.setValue(0 if at[i] is None else at[i] + 1)
+                s.valueChanged.connect(hole(i))
+                self.form.addRow(f'{axle.capitalize()} bar', s)
+            return
         heights, clicks = list(c.get('ride_height_mm') or [0, 0]), {**default_clicks(part), **(c.get('clicks') or {})}
 
         def spin(value, lo, hi, suffix, changed):
@@ -421,7 +471,9 @@ class Window(QtWidgets.QMainWindow):
             rows += [row(f'{name} wheel rate', x['rate'] / 1000, y['rate'] / 1000, 'N/mm', 1),
                      row(f'{name} ride frequency', x['frequency'], y['frequency'], 'Hz', 2),
                      row(f'{name} ride height', x['height_mm'], y['height_mm'], 'mm against design'),
-                     row(f'{name} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm at rest')]
+                     row(f'{name} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm at rest'),
+                     row(f'{name} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1)]
+        rows.append(row('Roll stiffness at the front', 100 * a['roll_front_share'], 100 * b['roll_front_share'], '% of the car\'s'))
         cells = ''.join('<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0">{c}</td>' for c in r) + '</tr>' for r in rows)
         head = '<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0"><b>{h}</b></td>' for h in ('', 'Before', 'After', 'Change')) + '</tr>'
         tyres = ', '.join(esc(n) + (' (fitted)' if i == b['default_compound'] else '') for i, n in enumerate(b['compounds']))
@@ -495,6 +547,9 @@ def selftest(win, app, out):
             pick('coilovers', 'clubsport')
             win.form.itemAt(0, QtWidgets.QFormLayout.FieldRole).widget().setValue(-10)
             pick('coilovers')
+            pick('anti_roll_bars', win.cat.anti_roll_bars['parts'][0]['id'])
+            win.form.itemAt(1, QtWidgets.QFormLayout.FieldRole).widget().setValue(2)
+            pick('anti_roll_bars')
             pick('tyres', 'yokohama-advan-a052')
             pick('weight', 'gutted')
             pick('power')
@@ -503,7 +558,8 @@ def selftest(win, app, out):
             b, r = win.build, win.report
             assert (b.coilovers['part'], b.coilovers['ride_height_mm'], b.tyres, b.weight, b.power) == \
                 ('clubsport', [-10, 0], ['yokohama-advan-a052'], 'gutted', 10.0), b
-            assert set(r['parts']) == {'coilovers', 'tyres', 'weight', 'power'} and win.error is None
+            assert b.anti_roll_bars['holes'] == [0, 1], b
+            assert set(r['parts']) == {'coilovers', 'anti_roll_bars', 'tyres', 'weight', 'power'} and win.error is None
             assert r['after']['front']['height_mm'] == r['before']['front']['height_mm'] - 10 or \
                 abs(r['after']['front']['height_mm'] - r['before']['front']['height_mm'] + 10) < 0.1
             dst = win.preview()

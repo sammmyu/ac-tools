@@ -12,7 +12,7 @@ from .parts import Build
 def listing():
     from . import catalogue
     cat = catalogue.load()
-    for name in catalogue.CATEGORIES[:3]:
+    for name in catalogue.CATEGORIES[:-1]:
         doc = getattr(cat, name)
         print(f'{doc["title"]}:')
         for p in doc['parts']:

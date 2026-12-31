@@ -1,15 +1,15 @@
 """A build, which is the parts chosen for one car and how they are set, and what each part does to the car's data.
 
-The parts go on in a fixed order: weight, tyres, coilovers, power. Coilovers come after weight because ride height
-and damping are worked out for the car as it will weigh, and against the car as it came, so the same build always
-gives the same car whatever was on it before."""
+The parts go on in a fixed order: weight, tyres, coilovers, anti-roll bars, power. Coilovers come after weight
+because ride height and damping are worked out for the car as it will weigh, and against the car as it came, so the
+same build always gives the same car whatever was on it before."""
 import json
 import math
 import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, block, compounds, eol, facts, fmt, ini, num, pit_entry,
+from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, bars, block, compounds, eol, facts, fmt, ini, num, pit_entry,
                   power_curve, put, set_pit_entry, setv, table, table_text, text)
 
 GRIP = ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF')     # every number a compound's grip is read from
@@ -26,6 +26,7 @@ CLASS_BY_NAME = (('semi', 'cup2'), ('street', 'max_performance'))
 @dataclass
 class Build:
     coilovers: dict = None      # {'part': id, 'ride_height_mm': [front, rear], 'clicks': {adjuster: clicks from soft}}
+    anti_roll_bars: dict = None     # {'part': id, 'holes': [front, rear]}: each counted from the softest, 0; None keeps the car's own bar
     tyres: list = field(default_factory=list)       # part ids; the first becomes the tyre the car starts on
     weight: str = 'full'        # a level of the weight category
     power: float = 0.0          # percent on the whole torque curve
@@ -42,6 +43,9 @@ class Build:
         if b.coilovers:
             unknown = set(b.coilovers) - {'part', 'ride_height_mm', 'clicks'}
             assert not unknown and 'part' in b.coilovers, f'coilover settings need "part" and may not have {sorted(unknown)}'
+        if b.anti_roll_bars:
+            unknown = set(b.anti_roll_bars) - {'part', 'holes'}
+            assert not unknown and 'part' in b.anti_roll_bars, f'anti-roll bar settings need "part" and may not have {sorted(unknown)}'
         return b
 
     def save(self, path):
@@ -53,7 +57,7 @@ class Build:
 
     @property
     def empty(self):
-        return not (self.coilovers or self.tyres or self.power) and self.weight == 'full'
+        return not (self.coilovers or self.anti_roll_bars or self.tyres or self.power) and self.weight == 'full'
 
 
 def apply(files, build, cat, car_name, say=lambda *a: None):
@@ -62,7 +66,7 @@ def apply(files, build, cat, car_name, say=lambda *a: None):
     out = files.copy()
     before, profile = Car.read(out), cat.profile(car_name)
     report = dict(car=car_name, platform=profile and profile['platform'], before=facts(out), parts={}, notes=[])
-    for fit in (_weight, _tyres, _coilovers, _power):
+    for fit in (_weight, _tyres, _coilovers, _bars, _power):
         fit(out, build, cat, profile, before, report)
     report['after'] = facts(out)
     for n in report['notes']:
@@ -277,6 +281,58 @@ def _coilovers(files, build, cat, profile, before, report):
     if has_menu:
         put(files, 'setup.ini', setup)
     report['parts']['coilovers'] = done
+
+
+# ---------------------------------------------------------------- anti-roll bars
+
+def bar_holes(part, profile, axle):
+    """Each hole's stiffness on one axle as a multiple of the car's own bar, softest first, and how it was arrived
+    at: a real bar's published figures against the stock bar where the catalogue has a fitment, else the tier's own."""
+    fit = (part.get('fitments', {}).get(profile['platform']) if profile else None) or {}
+    if axle in fit:
+        return list(fit[axle]['holes']), dict(kind='real bar', based_on=fit['based_on'], bar=fit[axle]['bar'])
+    lo, hi = part['stiffness'][axle]
+    n = part['stiffness']['holes'][axle]
+    return [lo + (hi - lo) * i / max(1, n - 1) for i in range(n)], dict(kind='derived')
+
+
+def _bars(files, build, cat, profile, before, report):
+    b = build.anti_roll_bars
+    if not b:
+        return
+    part, own = cat.part('anti_roll_bars', b['part']), bars(files)
+    at = b.get('holes') or [0, 0]
+    assert len(at) == 2, 'anti-roll bar holes are given as [front, rear]'
+    sus = text(files, 'suspensions.ini')
+    has_menu = 'setup.ini' in files
+    setup = text(files, 'setup.ini') if has_menu else ''
+    done = dict(name=part['name'], axles={})
+    for (axle, sec), hole in zip(AXLES, at):
+        if hole is None:                    # this end keeps the bar the car came with
+            continue
+        holes, basis = bar_holes(part, profile, axle)
+        n = len(holes)
+        assert 0 <= hole < n, f'the {axle} bar has {n} holes, counted from 0: not {hole}'
+        if not own[axle]:
+            report['notes'].append(f'this car has no {axle} anti-roll bar to work from, so none is fitted there')
+            continue
+        # the pit menu takes equal steps, so the holes between the softest and the stiffest are spread evenly
+        grain = 100 if own[axle] >= 2000 else 1             # the softest hole lands on a round number, as Kunos's do
+        soft = grain * round(own[axle] * holes[0] / grain)
+        step = max(1, grain // 10 * round((own[axle] * holes[-1] - soft) / (n - 1) / (grain // 10))) if n > 1 else 1
+        rate = soft + hole * step
+        sus = setv(sus, 'ARB', sec, rate)
+        if has_menu:
+            setup = set_pit_entry(setup, f'ARB_{sec}', rate, step, hole, n - 1 - hole,
+                                  new=dict(SHOW_CLICKS=2, TAB='SUSPENSIONS', NAME=f'ARB {axle.capitalize()}', POS_X=0.5,
+                                           POS_Y=0 if axle == 'front' else 8, HELP=f'HELP_{sec}_ARB') if n > 1 else None)
+        done['axles'][axle] = dict(rate=rate, was=own[axle], hole=hole, holes=n, softest=soft, stiffest=soft + (n - 1) * step, basis=basis)
+    if not has_menu:
+        report['notes'].append('this car has no pit menu file, so the anti-roll bars cannot be moved to another hole in the pits')
+    put(files, 'suspensions.ini', sus)
+    if has_menu:
+        put(files, 'setup.ini', setup)
+    report['parts']['anti_roll_bars'] = done
 
 
 # ---------------------------------------------------------------- power

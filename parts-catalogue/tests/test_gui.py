@@ -19,4 +19,4 @@ def test_the_shop_picks_parts_shows_the_car_and_builds_it(tmp_path):
     built = Build.load(tmp_path / 'out' / 'build' / 'bmw_m3_e92_s1_tuned' / 'parts_build.json')
     assert built.weight == 'gutted' and built.coilovers['part'] == 'clubsport' and built.power == 10
     assert snapshot(car) == before, 'looking round the shop and a preview build leave the car alone'
-    assert {p.name for p in (tmp_path / 'out').glob('*.png')} == {'coilovers.png', 'tyres.png', 'weight.png', 'power.png'}
+    assert {p.name for p in (tmp_path / 'out').glob('*.png')} == {'coilovers.png', 'anti_roll_bars.png', 'tyres.png', 'weight.png', 'power.png'}

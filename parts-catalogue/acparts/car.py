@@ -202,7 +202,25 @@ def facts(files):
         a = car.axle(key)
         out[key] = dict(rate=a.rate, frequency=a.frequency, height_mm=1000 * a.height, bump_left_mm=1000 * a.bump_left,
                         damping=dict(a.damping))
+    out['arb'] = bars(files)
+    out['roll_front_share'] = roll_share(files)
     return out
+
+
+def bars(files):
+    """The anti-roll bars' rates in N/m, front and rear. A car without a bar has 0."""
+    arb = ini(text(files, 'suspensions.ini')).get('ARB', {})
+    return {key: num(arb.get(sec)) for key, sec in AXLES}
+
+
+def roll_share(files):
+    """The front axle's share of what resists the car rolling, springs and bars together.
+
+    The game pushes each wheel of an axle with the bar's rate times the difference in height between the two, so
+    in roll a bar counts as twice its rate at each wheel."""
+    sus, arb = ini(text(files, 'suspensions.ini')), bars(files)
+    k = {key: (num(sus[sec].get('SPRING_RATE')) + 2 * arb[key]) * (num(sus[sec].get('TRACK'), 1.0) or 1.0) ** 2 for key, sec in AXLES}
+    return k['front'] / (k['front'] + k['rear'])
 
 
 # ---------------------------------------------------------------- the pit menu (setup.ini)

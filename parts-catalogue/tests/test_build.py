@@ -11,7 +11,8 @@ from acparts.parts import Build
 from conftest import make_car, snapshot
 
 QUIET = dict(say=lambda *a: None)
-CLUB = Build(coilovers=dict(part='clubsport'), tyres=['yokohama-advan-a052'], weight='clubsport', power=5)
+CLUB = Build(coilovers=dict(part='clubsport'), anti_roll_bars=dict(part='street', holes=[None, 1]), tyres=['yokohama-advan-a052'],
+             weight='clubsport', power=5)
 
 
 @pytest.fixture(params=['folder', 'packed'])
@@ -33,6 +34,7 @@ def test_a_new_car_is_built_beside_the_source_and_the_source_is_not_touched(car,
     saved = json.loads((tmp_path / 'build' / 'bmw_m3_e92_s1_tuned.report.json').read_text())
     assert saved['parts']['coilovers']['basis']['kind'] == 'real kit' and saved['output'] == dst.name
     assert 'Clubsport coilovers' in B.describe(report) and 'front wheel rate' in B.summary(report)
+    assert 'rear: 7 to 9.45 N/mm on hole 2 of 2, as the 034Motorsport' in B.describe(report) and 'roll stiffness at the front' in B.summary(report)
 
 
 def test_a_folder_this_tool_did_not_make_is_never_replaced(car, tmp_path):
@@ -90,11 +92,13 @@ def test_the_shared_backup_knows_where_this_tool_lives():
 def test_a_real_car_takes_every_part(real_car, tmp_path):
     before = snapshot(real_car / 'ui')
     build = Build(coilovers=dict(part='track', ride_height_mm=[-10, -10]), tyres=['yokohama-advan-a052', 'yokohama-advan-neova-ad09'],
+                  anti_roll_bars=dict(part='track', holes=[1, 2]),
                   weight='gutted', power=15)
     dst, report = B.build(real_car, build, tmp_path, **QUIET)
     a, b = report['before'], report['after']
     assert b['mass'] == round(a['mass'] * 0.87) and b['power_kw'] == pytest.approx(a['power_kw'] * 1.15, rel=1e-3)
     assert b['compounds'][-2:] == ['Yokohama Advan A052', 'Yokohama Advan Neova AD09']
+    assert b['arb']['rear'] == pytest.approx(1.92 * a['arb']['rear'], rel=0.01) and b['arb']['front'] > 1.7 * a['arb']['front']
     assert b['front']['height_mm'] == pytest.approx(a['front']['height_mm'] - 10, abs=0.1)
     assert facts(acd.load_data(dst)) == json.loads(json.dumps(b)), 'the car on disk is the one the report describes'
     assert snapshot(real_car / 'ui') == before
