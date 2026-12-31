@@ -22,6 +22,8 @@ class DriverMirror:
         self.rest = {n.name: w for n, w, _ in driver_kn5.root.walk() if n.cls == 1}
         self.base = base
         self.parent = {n.name: p for n, _, p in F.knh_walk(base)}
+        # an animation may also move parts of the driver model that the pose file leaves out (a helmet's visor)
+        self.model_parent = {n.name: (p[-1].name if p else None) for n, _, p in driver_kn5.root.walk() if n.cls == 1}
         for b in self.parent:
             a, c = self._rest(b)[3, :3] * [-1, 1, 1], self._rest(partner(b))[3, :3]
             assert np.abs(a - c).max() < 0.005, f'driver rest pose is not symmetric at {b}'
@@ -36,7 +38,8 @@ class DriverMirror:
     def local(self, b, mats):
         """New local matrices of partner(b), from the old local matrices of b. The S cancels out,
         so this is a constant conjugation: C_b @ L @ C_parent^-1."""
-        return self._c(b) @ mats @ np.linalg.inv(self._c(self.parent[b]))
+        parent = self.parent[b] if b in self.parent else self.model_parent.get(b)
+        return self._c(b) @ mats @ np.linalg.inv(self._c(parent))
 
     def mirror_base(self, seat_x):
         old = {n.name: (n.matrix.astype('f8'), w) for n, w, _ in F.knh_walk(self.base)}
@@ -55,7 +58,7 @@ class DriverMirror:
     def mirror_anim(self, anim, seat_x, reverse):
         """reverse=True for the steering animation: a mirrored driver turns the wheel the other way,
         so lock-to-lock has to be played backwards to match the (unmirrored) wheel rotation."""
-        src = {n: F.frames_to_mats(fr) for n, fr in anim.tracks}
+        src = {n: F.track_mats(anim, fr) for n, fr in anim.tracks}
         same_sides = set(src) == {partner(n) for n in src}
         out = []
         for name, _ in anim.tracks:
@@ -67,13 +70,13 @@ class DriverMirror:
                     m = m @ wp @ slide4(seat_x) @ np.linalg.inv(self._c(p) @ wp @ S4)
             else:
                 m = self.local(partner(b), src[partner(b)])
-            out.append((b, F.mats_to_frames(m[::-1] if reverse else m)))
+            out.append((b, F.mats_track(anim, m[::-1] if reverse else m)))
         return F.Anim(anim.version, out)
 
 
 def pose(base, anim=None, frame=0):
     """World matrix per bone, with animated bones replacing the base locals."""
-    tr = {n: F.frames_to_mats(fr[frame:frame + 1])[0] for n, fr in anim.tracks} if anim else {}
+    tr = {n: F.track_mats(anim, fr[frame:frame + 1])[0] for n, fr in anim.tracks} if anim else {}
     out = {}
 
     def go(n, pw):
@@ -86,7 +89,10 @@ def pose(base, anim=None, frame=0):
 
 def skinned_meshes(driver_kn5, world, hide=()):
     """Static, posed copies of the driver's meshes for preview renders."""
-    out = []
+    out, world = [], dict(world)
+    for n, _, path in driver_kn5.root.walk():       # bones a car's pose leaves out (some have no neck or head)
+        if n.cls == 1 and n.name not in world and path and path[-1].name in world:     # keep the model's own stance
+            world[n.name] = n.matrix.astype('f8') @ world[path[-1].name]
     for n, w, path in driver_kn5.root.walk():
         if n.cls == 1 or any(a.name in hide for a in path):
             continue
@@ -112,7 +118,17 @@ def mirror_wiper_anim(anim, nodes):
     for name, fr in anim.tracks:
         if name in nodes:
             fr = fr.copy()
-            fr['q'] *= np.array([1, -1, -1, 1], 'f4')
-            fr['t'][:, 0] *= -1
+            if anim.version == 2:
+                fr['q'] *= np.array([1, -1, -1, 1], 'f4')
+                fr['t'][:, 0] *= -1
+            else:                               # matrices: S @ M @ S flips the signs that mix x with y or z
+                fr[:, 0, 1:3] *= -1
+                fr[:, 1:, 0] *= -1
         tracks.append((name, fr))
     return F.Anim(anim.version, tracks)
+
+
+def retarget_anim(anim, moved):
+    """Follow nodes whose rest matrix was right-multiplied by moved[name] (the slid wheel, needles, ...)."""
+    return F.Anim(anim.version, [(n, F.mats_track(anim, F.track_mats(anim, fr) @ moved[n]) if n in moved else fr)
+                                 for n, fr in anim.tracks])
