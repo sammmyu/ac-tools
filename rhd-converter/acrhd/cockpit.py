@@ -12,6 +12,7 @@ from collections import Counter
 from fnmatch import fnmatch
 
 import numpy as np
+from scipy import ndimage
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -41,6 +42,18 @@ def group_move(g):
 def components(node):
     """Component id per vertex; vertices at the same position are welded."""
     _, inv = np.unique(np.round(node.verts['pos'], 4), axis=0, return_inverse=True)
+    inv = inv.ravel()
+    t = inv[node.idx.reshape(-1, 3).astype(int)]
+    n = inv.max() + 1
+    g = coo_matrix((np.ones(len(t) * 2), (np.r_[t[:, 0], t[:, 1]], np.r_[t[:, 1], t[:, 2]])), shape=(n, n))
+    return connected_components(g, directed=False)[1][inv]
+
+
+def islands(node):
+    """Island id per vertex: the parts of a mesh that are joined on the car and in the texture as well, so a
+    button's printed face apart from its sides."""
+    v = node.verts
+    _, inv = np.unique(np.c_[np.round(v['pos'], 4), np.round(v['uv'], 4)], axis=0, return_inverse=True)
     inv = inv.ravel()
     t = inv[node.idx.reshape(-1, 3).astype(int)]
     n = inv.max() + 1
@@ -86,9 +99,12 @@ def transform(n, w, mask, m4, flip_uv=False):
     v, inv = n.verts, np.linalg.inv(w)
     p = world_pos(n, w)[mask] @ m4[:3, :3] + m4[3, :3]
     v['pos'][mask] = p @ inv[:3, :3] + inv[3, :3]
-    if np.linalg.det(m4) > 0:
-        return
     r = w[:3, :3] @ m4[:3, :3] @ inv[:3, :3]
+    if np.linalg.det(m4) > 0:               # a slide: at most a turn (a unit in an angled panel), which the
+        if not np.allclose(r, np.eye(3)):   # lighting has to follow
+            v['nrm'][mask] = v['nrm'][mask] @ r
+            v['tan'][mask] = v['tan'][mask] @ r
+        return
     v['nrm'][mask] = v['nrm'][mask] @ r
     # B is derived from cross(N,T), which changes sign under reflection. Negating T keeps B (up/down
     # bump lighting) right and inverts only left/right; with a flipped U the negated T is exactly right.
@@ -101,15 +117,40 @@ def transform(n, w, mask, m4, flip_uv=False):
     tri[sel] = tri[sel][:, ::-1]
 
 
+def lettered(kn5, cfg, n, comp, whole=True):
+    """Per connected piece of a mesh, whether it carries lettering: its whole texture does (text_textures),
+    or the part of a shared texture that the piece is cut from (text_regions), used the way round that reads.
+    With whole=False, comp is any other split of the mesh (its islands) and only the regions count."""
+    tex = kn5.materials[n.material][2].get('txDiffuse', '')
+    count = comp.max() + 1
+    if any(fnmatch(tex, t) for t in cfg['text_textures']):
+        return np.full(count, whole)
+    part = cfg.get('text_regions', {}).get(tex)
+    if not part or not len(part['boxes']):
+        return np.zeros(count, bool)
+    each = np.arange(count)
+    uv = n.verts['uv'].astype('f8')
+    lo = np.c_[ndimage.minimum(uv[:, 0], comp, each), ndimage.minimum(uv[:, 1], comp, each)]
+    hi = np.c_[ndimage.maximum(uv[:, 0], comp, each), ndimage.maximum(uv[:, 1], comp, each)]
+    t = n.idx.reshape(-1, 3).astype(int)
+    e, f = uv[t[:, 1]] - uv[t[:, 0]], uv[t[:, 2]] - uv[t[:, 0]]
+    p = n.verts['pos'].astype('f8')
+    area = np.linalg.norm(np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]]), axis=1)
+    way = np.bincount(comp[t[:, 0]], area * np.sign(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]), count)
+    boxes = np.array(part['boxes'], 'f8')
+    held = (lo[:, None] >= boxes[None, :, 0]).all(2) & (hi[:, None] <= boxes[None, :, 1]).all(2)
+    return held.any(1) & (np.sign(way) == part['way'])
+
+
 def surfaces(kn5, cfg):
     """World-space triangles (n,3,3) of the interior's unlettered geometry: what labels sit on."""
     out = []
     for n, w, path in kn5.root.walk():
         if n.cls == 2 and len(n.idx) and (any(a.name in cfg['interior_roots'] for a in path)
                                           or any(fnmatch(n.name, e) for e in cfg['interior_extra'])):
-            tex = kn5.materials[n.material][2].get('txDiffuse', '')
-            if not any(fnmatch(tex, t) for t in cfg['text_textures']):
-                out.append(world_pos(n, w)[n.idx.reshape(-1, 3).astype(int)])
+            comp = components(n)
+            t = n.idx.reshape(-1, 3).astype(int)
+            out.append(world_pos(n, w)[t[~lettered(kn5, cfg, n, comp)[comp[t[:, 0]]]]])
     return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
 
@@ -187,7 +228,7 @@ def convert(kn5, cfg, log, moved=None):
     node, the matrix its local matrix was right-multiplied by (animations of that node need the same)."""
     swap_sides(kn5, cfg.get('swap_nodes', ()), log)
     inside, handled = cfg['interior_roots'], set()
-    groups, text = cfg['groups'], cfg['text_textures']
+    groups = cfg['groups']
     tol = cfg.get('symmetry_tolerance', 0.001)
 
     def note(node, action, group, p, tex, center=None):
@@ -219,15 +260,20 @@ def convert(kn5, cfg, log, moved=None):
         if n.cls != 2 or not len(n.idx) or any(id(a) in handled for a in path) or not is_interior(n, path):
             continue
         tex = kn5.materials[n.material][2].get('txDiffuse', '')
-        readable = any(fnmatch(tex, t) for t in text)
         world, comp = world_pos(n, w), components(n)
+        text = lettered(kn5, cfg, n, comp)
+        isl = islands(n) if tex in cfg.get('text_regions', {}) else None    # printed faces of solid pieces
+        faces = lettered(kn5, cfg, n, isl, whole=False) if isl is not None else None
         gone = np.zeros(len(n.verts), bool)
         by_name = next((g for g in groups if any(fnmatch(n.name, x) for x in g.get('meshes', ()))), None)
+        only = cfg.get('parts', {}).get(n.name)         # a mesh spanning the car: just the cabin pieces baked into it
         for c in range(comp.max() + 1):
-            mask = comp == c
+            mask, readable = comp == c, bool(text[c])
             p = world[mask]
+            if only and not any(in_box(p, b) for b in only):
+                continue
             wide = np.ptp(p[:, 0])
-            g = by_name or next((g for g in groups if wide >= g.get('min_width', 0)
+            g = by_name or next((g for g in groups if wide >= g.get('min_width', 0) and (readable or not g.get('text_only'))
                                  and any(in_box(p, b) for b in g.get('boxes', ()))), None)
             if g and g.get('action') == 'remove':  # a part with no place in the mirrored car
                 gone |= mask
@@ -248,6 +294,12 @@ def convert(kn5, cfg, log, moved=None):
             else:
                 transform(n, w, mask, S4, flip_uv=readable)
                 note(n, 'uvflip' if readable else 'mirror', '', p, tex)
+                if not readable and faces is not None:      # a solid piece is mirrored whole, then each printed
+                    for i in np.unique(isl[mask]):          # face has its picture turned back within its patch
+                        if faces[i]:
+                            u = n.verts['uv'][isl == i, 0]
+                            n.verts['uv'][isl == i, 0] = u.min() + u.max() - u
+                            log[-1]['faces'] = log[-1].get('faces', 0) + 1
         if gone.any() and not gone.all():
             for i, (m, mw, mask, was, at) in enumerate(seated):
                 if m is n:
@@ -313,4 +365,7 @@ def exterior_symmetry(kn5, cfg, tol=0.02):
 
 
 def summary(log):
-    return dict(Counter((e['action'] + (':' + e['group'] if e['group'] else '')) for e in log))
+    out = dict(Counter((e['action'] + (':' + e['group'] if e['group'] else '')) for e in log))
+    if faces := sum(e.get('faces', 0) for e in log):
+        out['uvflip:faces'] = faces
+    return out

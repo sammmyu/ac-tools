@@ -6,23 +6,33 @@ Built and checked against two cars, both LHD to RHD:
 
 | Car | Settings | What it exercises |
 | --- | --- | --- |
-| Renault Mégane R.S. Trophy 2012 (mod) | `cars\megane_rs_trophy_2012.json` | unpacked data, models named after the folder, gear lever |
+| Renault Mégane R.S. Trophy 2012 (mod) | `cars\renault_sport_megane_rs_trophy_2012.json` | unpacked data, models named after the folder, gear lever |
 | BMW M3 E92 Step1 (Kunos) | `cars\bmw_m3_e92_s1.json` | packed `data.acd`, models named after the base car, older matrix animations, paddles, a centre stack angled at the driver |
+
+The rules that work the settings out were also run on nine Kunos cars that have no settings file here, six from left- to right-hand drive (Abarth 500, BMW M3 E30, Ferrari 458, Mazda MX-5 ND, Audi R8 Plus, Lotus Elise SC) and three the other way (Toyota AE86, Nissan Skyline R34, Toyota Supra Mk IV). All nine build, and were checked in the tool's before/after pictures only, not in the game. What is still wrong on them is under [Known limits](#known-limits).
 
 ## Use
 
-From the repo root, after the setup in the top-level README:
+From the repo root, after the setup in the top-level README, give it the car's folder name:
 
 ```powershell
-.venv\Scripts\python.exe -m acrhd rhd-converter\cars\megane_rs_trophy_2012.json --install
+.venv\Scripts\python.exe -m acrhd renault_sport_megane_rs_trophy_2012 --install
 ```
 
+- A car needs a settings file, `cars\<folder name>.json`. If there is none the tool works one out from the car's own files and writes it, then converts. Nothing in the two files here was tuned by hand; see [Where the settings come from](#where-the-settings-come-from).
 - Without `--install` it only builds into `rhd-converter\build\<car>_rhd\`, renders before/after pictures into `build\previews\<car>_rhd\` and writes what it did to every piece into `build\<car>_rhd.report.json`.
 - `--no-previews` skips the pictures.
 - An existing output folder is only replaced if this tool created it (it contains `.acrhd_generated`).
 - Look at the pictures before installing. Each is the same view before (top) and after (bottom), the second seen through the mirrored camera, so a correct conversion looks like a mirror image in which all lettering still reads.
+- A path to a car folder, or to a settings file, works in place of the name.
 
-Tests (they check a finished build, so build first):
+To only work the settings out, or to do it again after the rules have changed:
+
+```powershell
+.venv\Scripts\python.exe -m acrhd derive renault_sport_megane_rs_trophy_2012 --force
+```
+
+Tests. Most check a finished build, so build both cars first; they are skipped without the game or a build:
 
 ```powershell
 .venv\Scripts\python.exe -m pytest rhd-converter
@@ -30,27 +40,47 @@ Tests (they check a finished build, so build first):
 
 ## How it works
 
-- **Cockpit.** Pieces whose textures carry readable text are slid across so they still read correctly; everything else is mirrored. Groups that must keep their internal layout (steering wheel, gauge cluster, pedals, heater panel) move as one unit. A label carried across on its own is put back at the height it stood off its surface, because the mirrored surface under it rarely matches to the fraction of a millimetre that matters.
+- **Cockpit.** Pieces whose textures carry readable text are slid across so they still read correctly; everything else is mirrored. Groups that must keep their internal layout (steering wheel, gauge cluster, pedals, heater panel) move as one unit. A solid button with its symbol printed on it is mirrored like the rest, and the picture on its face is turned back within its own patch of the texture. A label carried across on its own is put back at the height it stood off its surface, because the mirrored surface under it rarely matches to the fraction of a millimetre that matters.
 - **Driver.** The seated pose and the steering and shifting animations are mirrored with left and right limbs swapped. With a gear lever the other hand now shifts. With paddles, which keep their sides, the two hand animations are mirrored and exchanged instead, so the right hand still pulls the upshift.
 - **Models.** Every model `lods.ini` names is converted, whatever it is called. Animations that carry a moved part (wipers, anything inside the steering wheel) are rewritten to match, in both the quaternion and the older matrix layout.
 - **Data.** A packed `data.acd` is read directly. The result always gets an unpacked `data\` folder, because a packed file only opens under the folder name it was made for.
 - **Also.** Front wipers, camera and eye positions, sound bank name, and the `parent` link and badge in `ui/`.
 
-## Adding a car
+## Where the settings come from
 
-Each car needs a settings file in `cars/`; start from the one that is closer to your car. The car needs unencrypted `.kn5` files; its data may be packed or not.
+`acrhd\derive.py` reads the car and writes the settings file. It measures; it does not look at pictures. What it finds, and how:
+
+| Setting | How it is found |
+| --- | --- |
+| Cabin | The `COCKPIT_HR` and `COCKPIT_LR` nodes. Outside them, any mesh with a lopsided piece at the driver's place (an inside mirror, a cabin baked into a lower-detail model). |
+| Lettering | A small texture counts whole when it is only ever used one way round, sits on flat pieces, and its image shows small sharp shapes: a set of dial faces, a display. A sheet that lettering shares with trim is settled piece by piece: a lettered piece is flat, drawn one way round, and shows sharp shapes over its own patch of the sheet. On a solid piece the same goes for each face of it. A shading map has sharp creases too, so a sheet only counts when some of its pieces show a shape clear inside their patch, as a letter is and a crease is not. Two pieces that show one patch both ways round side by side are a pair of arrows, and are left alone. |
+| Wheel and stalks | The `STEER_HR` and `STEER_LR` nodes, plus loose pieces that start at the column behind the rim. A button on the dash beside the column stays with the dash. |
+| Instruments | The needles and displays named in `analog_instruments.ini` and `digital_instruments.ini`, with the faces the needles sweep and the lettered faces beside those. Behind the wheel they are one unit, centred where its surround is the same left to right, so the dials keep their order. Where the dials are not laid out the same left to right (a large speedometer one side, small gauges the other), each dial is carried on its own to the hole that was mirrored for it, and their order reverses. A display elsewhere on the dash is a unit of its own. |
+| Pedals and footrest | Small pieces in the driver's footwell that the passenger's footwell lacks. Near the column's line they are pedals; further out towards the door, a footrest, which is removed. |
+| Label units | Lettered pieces that mirror onto each other about a line of their own: a heater panel, a row of radio buttons. The line and the panel's angle come from where the pairs sit. |
+| Wipers | The nodes `car_wiper.ksanim` actually moves, at the front of the car. |
+| Door cards | Animated mirror-image node pairs inside the cabin. |
+| `driver_seat_x` | Halfway between the driver's hips and the pedals' centre line. |
+
+These are rules of thumb. They are tuned on the two cars above and the nine listed at the top, and will misjudge some others, so read what the tool prints, look at the pictures, and edit the file where a car needs it. `tests\test_derive.py` checks that every file in `cars\` is exactly what the tool writes, so a file edited by hand fails it on purpose: the two reference cars are meant to be fixed in the rules, not in their files.
+
+The car needs unencrypted `.kn5` files, the standard node names above, and a driver on one side (`DRIVEREYES` in `car.ini`). Its data may be packed or not.
+
+## The settings file
 
 | Key | Meaning |
 | --- | --- |
 | `source`, `driver_dir` | Car folder and driver-model folder, relative to the `assettocorsa` folder (found through Steam; set `AC_ROOT` if that fails). |
 | `interior_roots` | Nodes whose contents are the cabin. |
 | `interior_extra` | Name patterns of cabin meshes that live outside those nodes. |
-| `lod_interior` | The same per lower-detail model, keyed by what follows the main model's name (`"_LOD_1": ["CHASSIS_mesh_SUB7"]`), for cabins baked into meshes whose names mean something else in the other models. |
-| `text_textures` | Textures that carry lettering or icons. |
+| `lod_interior` | The same per lower-detail model, keyed by what follows the main model's name (`"_LOD_1": ["CHASSIS_mesh_SUB7"]`; by the model's whole name where it is not named after the main one), for cabins baked into meshes whose names mean something else in the other models. |
+| `lod_parts` | For a lower-detail mesh that spans the car with the wheel and driver's place baked into it: `{"_LOD_2": {"mesh": [boxes]}}`. Only the pieces inside the boxes are converted; the rest of the mesh is left alone. |
+| `text_textures` | Textures that carry lettering or icons all over. |
+| `text_regions` | Lettering that shares a texture with other things: `{"sheet.dds": {"way": -1, "boxes": [[[u, v], [u, v]]]}}`. A piece, or one face of a solid piece, is lettered when its patch of the texture lies wholly inside a box and is drawn the way round that reads (`way`; the other way is a copy someone mirrored, which mirroring puts right). |
 | `groups` | Units that keep their own layout; see below. |
 | `swap_nodes` | Pairs of mirror-image nodes that hold cabin parts and are animated, such as door cards under their door's hinge. Their meshes change node, so each card opens with the door it ends up on. |
 | `mirror_wipers`, `wiper_nodes`, `wiper_meshes` | Front wipers: the nodes, and the plain meshes they are merged into in models without those nodes. |
-| `driver_seat_x` | Half the distance the driver's legs slide. Normally the pedals' `center`, so the feet stay on them. |
+| `driver_seat_x` | Half the distance the driver's legs slide. Between the hips and the pedals' `center`, so the feet stay near the pedals and the hips near the mirrored body. |
 | `views`, `preview_hide` | Extra or replacement preview views, `name: [eye, target, field of view, {options}]`, and nodes to leave out of the pictures (default: the low-detail cockpit). |
 
 A group is selected by `nodes` (whole transform nodes, with their pivots), `meshes` (name patterns) or `boxes` (every connected piece that lies wholly inside one, optionally only if at least `min_width` wide):
@@ -60,15 +90,20 @@ A group is selected by `nodes` (whole transform nodes, with their pivots), `mesh
 | `center` | X of the unit's own centre line. The unit ends up the same distance the other side of the car. |
 | `yaw`, `z` | For a unit built into a panel that is angled at the driver: the panel's angle in degrees, seen from above, and the depth at which `center` was measured. The unit then turns by twice that angle as it crosses and sits flush in the mirrored panel. |
 | `reseat` | Put the unit's labels back at their old height over the surface behind them. For labels that are moved without the panel they are printed on. |
+| `text_only` | The boxes pick up lettered pieces only, so a box drawn round a row of labels leaves the buttons under them to the mirrored dash. |
 | `action` | `"mirror"`: leave these pieces to the default treatment after all, when a larger box would catch them. `"remove"`: delete them. |
 
-Finding the numbers: build with a rough file, look at the pictures and the report, adjust. The report lists every piece with its bounding box, which is what boxes are made from.
+Changing the numbers by hand: build, look at the pictures and the report, adjust. The report lists every piece with its bounding box, which is what boxes are made from.
 
 ## Known limits
 
 - The dash is mirrored as a whole, so what is moulded into it changes side with it: on the E92 the handbrake and the radio's volume knob end up nearer the driver, where the real right-hand-drive car keeps them on the left. The lettering on top is put back in reading order.
-- A part with no room on the other side has to go. The E92's footrest is removed: beside the tunnel, where a right-hand-drive car has it, the clutch now sits.
+- A part with no room on the other side has to go. The footrest is removed on both cars: beside the tunnel, where a right-hand-drive car has it, the clutch now sits. Its baked shadow stays behind, which on the Mégane shows as a dark patch beside the throttle.
+- The instrument faces cross as a unit but the housings they sit in are mirrored with the dash. Where the two outer dials sit at different heights (the Mégane), a face ends up a few millimetres off centre in its ring. Where the dials differ in size (the Supra, the Abarth's boost gauge) each crosses to its mirrored hole instead, so the speedometer and the small gauges change sides.
+- Lettering on a curved piece is not recognised and stays mirrored: the shift pattern on the Abarth's and the Supra's gear knobs. So does lettering baked into a large trim texture with no piece of its own (the passenger airbag strip on the MX-5).
+- A row of solid buttons is mirrored, so the buttons change order (radio presets run 6 to 1) even though each still reads.
+- The settings are worked out by rules tuned on eleven cars, nine of them checked in pictures only. A car with unusual node names or instruments the data files do not name will need its file corrected by hand.
 - The driver's legs slide with the pedals while the body is mirrored, so the two can end up a few centimetres apart at the hip.
 - Baked shadows stay where the original parts were.
 - Normal-mapped trim on mirrored pieces is lit slightly wrong left to right.
-- Converting RHD to LHD is only wired up for naming; the cockpit logic has not been run in that direction.
+- Converting RHD to LHD has been run on three cars and checked in pictures only; neither reference car goes that way.

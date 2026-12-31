@@ -1,5 +1,5 @@
 """Numeric checks on a finished build of the BMW M3 E92 Step1, a Kunos car: packed data, models named after its
-base car, version 1 animations, paddles. Run `python -m acrhd cars/bmw_m3_e92_s1.json` first."""
+base car, version 1 animations, paddles. Run `python -m acrhd bmw_m3_e92_s1` first."""
 import json
 from fnmatch import fnmatch
 from pathlib import Path
@@ -126,13 +126,21 @@ def test_everything_outside_the_cabin_is_untouched(models):
     for key, (a, b) in models.items():
         assert a.head == b.head
         extra = CFG['lod_interior'].get(key, [])
+        parts = CFG.get('lod_parts', {}).get(key, {})
         cabin = 0
         for (n, w, p), (m, mw, _) in paired(a, b):
             if n.cls == 1:
                 assert np.isclose(np.linalg.det(mw[:3, :3]), np.linalg.det(w[:3, :3]))
                 continue
             roots = {q.name for q in p} | {n.name}
-            if roots & {*CFG['interior_roots'], *CFG['wiper_nodes'], *CFG['wiper_meshes'], *extra}:
+            if n.name in parts:     # a mesh that spans the car: only the cabin pieces baked into it may move
+                cabin += 1
+                pos, comp = world_pos(n, w), components(n)
+                held = np.isin(comp, [c for c in range(comp.max() + 1) if any(in_box(pos[comp == c], bx) for bx in parts[n.name])])
+                assert held.any() and not held.all()
+                assert n.verts[~held].tobytes() == m.verts[~held].tobytes()
+                assert same_shape(world_pos(m, mw)[held], pos[held] * S)
+            elif roots & {*CFG['interior_roots'], *CFG['wiper_nodes'], *CFG['wiper_meshes'], *extra}:
                 cabin += 1
                 lo, hi = m.verts['pos'].min(0) - m.center, m.verts['pos'].max(0) - m.center
                 assert max(np.abs(lo).max(), np.abs(hi).max()) <= m.radius + 1e-4
@@ -154,19 +162,21 @@ def test_wheel_cluster_and_pedals_cross_as_units(models):
         assert x['ARROW_SPEED'] > x['ARROW_RPM'], 'speedometer stays on the left of the rev counter'
         assert abs((x['ARROW_SPEED'] + x['ARROW_RPM']) / 2 - h[0]) < 0.005, 'dials centred on the column'
         assert x['SHIFT_SX'] > h[0] > x['SHIFT_DX'], 'paddles keep their sides'
-    # a pedal is whatever the pedals box holds: the long throttle stays right of the two square pads
+    # a pedal is an upright piece the pedals box holds (it also holds the mat lying under them): the long
+    # throttle stays right of the two square pads, and the set lands on the mirror image of where it stood
     box = np.array(next(g for g in CFG['groups'] if g['name'] == 'pedals')['boxes'][0])
     shift = 2 * next(g for g in CFG['groups'] if g['name'] == 'pedals')['center']
+    spans = []
     for k, off in ((a, 0), (b, shift)):
         n, w = node(k, 'COCKPIT_HR_mesh_SUB9')
         p, comp = world_pos(n, w) + [off, 0, 0], components(n)
-        pedals = [p[comp == c] for c in range(comp.max() + 1) if in_box(p[comp == c], box)]
+        pedals = [p[comp == c] for c in range(comp.max() + 1) if in_box(p[comp == c], box) and np.ptp(p[comp == c][:, 1]) > 0.05]
         assert len(pedals) == 3
         throttle = max(pedals, key=lambda q: np.ptp(q[:, 1]))
         assert all(throttle[:, 0].mean() <= q[:, 0].mean() for q in pedals)
-        if off:     # the brake, in the middle, is within a few centimetres of the column's line
-            mid = sorted(q[:, 0].mean() - off for q in pedals)[1]
-            assert abs(mid - hub[1][0]) < 0.05
+        x = np.concatenate(pedals)[:, 0] - off
+        spans.append((x.min(), x.max()))
+    assert abs(spans[1][0] + spans[0][1]) < 2e-3 and abs(spans[1][1] + spans[0][0]) < 2e-3
 
 
 def test_footrest_is_gone(models):
@@ -185,14 +195,18 @@ def test_footrest_is_gone(models):
 
 
 def test_no_text_is_mirrored(models):
-    """Every triangle with a readable texture keeps its UV handedness (as seen from its front side)."""
+    """Every triangle with a readable texture keeps its UV handedness (as seen from its front side).
+
+    That holds for two textures the tool does not recognise as lettered too, the pedal rubbers (BMW, M) and
+    the wheel's badge: they are photographs on solid parts, and those parts all cross whole."""
     a, b = models['main']
     gone = [np.array(bx) for g in CFG['groups'] if g.get('action') == 'remove' for bx in g['boxes']]
+    lettered = [*CFG['text_textures'], 'INT_textured_D.dds', 'INT_logo_D.dds']
     checked = 0
     for (n, w, p), (m, _, _) in paired(a, b):
         if n.cls != 2 or not any(q.name in CFG['interior_roots'] for q in p):
             continue
-        if not any(fnmatch(a.materials[n.material][2].get('txDiffuse', ''), t) for t in CFG['text_textures']):
+        if not any(fnmatch(a.materials[n.material][2].get('txDiffuse', ''), t) for t in lettered):
             continue
 
         def uv_sign(x):
@@ -228,6 +242,14 @@ def labels(k, lo, hi):
     return out
 
 
+def unit_holding(points):
+    """The one lettering unit of the settings whose boxes hold all these points."""
+    found = [g for g in CFG['groups'] if g.get('text_only')
+             and all(any(np.all(pt >= bx[0]) and np.all(pt <= bx[1]) for bx in g['boxes']) for pt in points)]
+    assert len(found) == 1, [g['name'] for g in found]
+    return found[0]
+
+
 def test_centre_stack_keeps_its_own_layout(models):
     """The dash is mirrored, but what is printed on the heater and radio still runs left to right as before,
     and no label ends up sunk into (or floating off) the mirrored face behind it."""
@@ -240,7 +262,7 @@ def test_centre_stack_keeps_its_own_layout(models):
         assert len(rows[0]) == len(rows[1]) >= 8, name
         if name == 'radio_presets':         # one row of buttons: 1 2 3 4 5 6 FM/AM MODE
             assert np.abs(np.array([g[1] for g in rows[0]]) - [g[1] for g in rows[1]]).max() < 1e-4
-        move = group_move(next(g for g in CFG['groups'] if g['name'] == name))
+        move = group_move(unit_holding([g[0] for g in rows[0]]))     # the tool found each as one unit
         for g in rows[1]:                   # each label is the one the unit carried there, not its mirror twin
             near = min(rows[0], key=lambda h: np.linalg.norm(h[0] @ move[:3, :3] + move[3, :3] - g[0]))
             assert np.linalg.norm(near[0] @ move[:3, :3] + move[3, :3] - g[0]) < 0.003

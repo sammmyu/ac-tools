@@ -47,6 +47,14 @@ def target_hand(src):
     return 'RHD' if x > 0 else 'LHD'
 
 
+def model_key(main, p):
+    """What the settings and the report call a model: 'main', what follows the main model's name
+    ('_LOD_1'), or its whole name where it is not named after the main one ('LOD_001')."""
+    if p.stem == main.stem:
+        return 'main'
+    return p.stem[len(main.stem):] if p.stem.startswith(main.stem) else p.stem
+
+
 def output_name(cfg):
     return cfg.get('output_name') or f"{Path(cfg['source']).name}_{target_hand(cfg['source']).lower()}"
 
@@ -134,9 +142,10 @@ def build(cfg, build_root):
     moved, wiper_nodes = {}, set()
     for p in models:
         k, log = F.read_kn5(p), []
-        key = p.stem[len(models[0].stem):] or 'main'
+        key = model_key(models[0], p)
         # the lower-detail models bake the cabin into meshes whose names mean something else in the others
-        own = dict(cfg, interior_extra=list(cfg['interior_extra']) + list(cfg.get('lod_interior', {}).get(key, ())))
+        parts = cfg.get('lod_parts', {}).get(key, {})    # ... or, in a mesh that spans the car, into a few pieces of it
+        own = dict(cfg, interior_extra=[*cfg['interior_extra'], *cfg.get('lod_interior', {}).get(key, ()), *parts], parts=parts)
         ext = exterior_symmetry(k, own)
         convert(k, own, log, moved)
         if cfg['mirror_wipers']:

@@ -22,6 +22,8 @@ class DriverMirror:
         self.rest = {n.name: w for n, w, _ in driver_kn5.root.walk() if n.cls == 1}
         self.base = base
         self.parent = {n.name: p for n, _, p in F.knh_walk(base)}
+        # an animation may also move parts of the driver model that the pose file leaves out (a helmet's visor)
+        self.model_parent = {n.name: (p[-1].name if p else None) for n, _, p in driver_kn5.root.walk() if n.cls == 1}
         for b in self.parent:
             a, c = self._rest(b)[3, :3] * [-1, 1, 1], self._rest(partner(b))[3, :3]
             assert np.abs(a - c).max() < 0.005, f'driver rest pose is not symmetric at {b}'
@@ -36,7 +38,8 @@ class DriverMirror:
     def local(self, b, mats):
         """New local matrices of partner(b), from the old local matrices of b. The S cancels out,
         so this is a constant conjugation: C_b @ L @ C_parent^-1."""
-        return self._c(b) @ mats @ np.linalg.inv(self._c(self.parent[b]))
+        parent = self.parent[b] if b in self.parent else self.model_parent.get(b)
+        return self._c(b) @ mats @ np.linalg.inv(self._c(parent))
 
     def mirror_base(self, seat_x):
         old = {n.name: (n.matrix.astype('f8'), w) for n, w, _ in F.knh_walk(self.base)}
@@ -86,7 +89,10 @@ def pose(base, anim=None, frame=0):
 
 def skinned_meshes(driver_kn5, world, hide=()):
     """Static, posed copies of the driver's meshes for preview renders."""
-    out = []
+    out, world = [], dict(world)
+    for n, _, path in driver_kn5.root.walk():       # bones a car's pose leaves out (some have no neck or head)
+        if n.cls == 1 and n.name not in world and path and path[-1].name in world:     # keep the model's own stance
+            world[n.name] = n.matrix.astype('f8') @ world[path[-1].name]
     for n, w, path in driver_kn5.root.walk():
         if n.cls == 1 or any(a.name in hide for a in path):
             continue
