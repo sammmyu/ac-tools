@@ -28,6 +28,9 @@ class Wing:
     flap_chord: float = 0.4         # as a fraction of the main chord
     flap_angle: float = 25.0        # relative to the main blade
     endplate: str = 'rect'          # one of ENDPLATES
+    replace_stock: bool = False     # take the car's own fixed rear wing off first, where it has one
+    stock_share: float = 0.7        # how much of the car's rear aero section that wing accounted for: a guess, as the
+                                    # game's data has one figure for the whole rear of the car
 
 
 WING_MOUNTS = ('standard', 'swan')              # uprights under the blade, or hung from above its top surface

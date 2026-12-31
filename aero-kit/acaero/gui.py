@@ -59,7 +59,8 @@ UNITS = {'m': (1, 0.01, 2, ' m'), 'cm': (100, 0.005, 1, ' cm'), 'mm': (1000, 0.0
          'deg': (1, 0.5, 1, '°'), 'pct': (100, 0.01, 0, ' %'), '': (1, 0.01, 2, ''), 'n': (1, 1, 0, '')}
 # what a drop-down calls each value; a value with no entry here is shown as kit.py spells it
 # what each drop-down shows for each value, by setting: two settings may use the same word for different things
-NAMES = {'mount': {'standard': 'Standard', 'swan': 'Swan neck'},
+NAMES = {'replace_stock': {False: 'Keep it', True: 'Take it off'},
+         'mount': {'standard': 'Standard', 'swan': 'Swan neck'},
          'elements': {1: 'Single', 2: 'Dual element'},
          'endplate': {'rect': 'Rectangular', 'cut': 'Cut corner', 'swept': 'Swept', 'none': 'None'},
          'rear': {'diffuser': 'Diffuser', 'flat': 'Flat, no diffuser'},
@@ -68,6 +69,8 @@ NAMES = {'mount': {'standard': 'Standard', 'swan': 'Swan neck'},
 # part: (title, rows); a row is (setting, label, low, high, unit) for a slider or (setting, label, values) for a drop-down
 SPEC = {
     'wing': ('Rear wing', [
+        ('replace_stock', 'Car\'s own wing', (False, True)),
+        ('stock_share', 'Its share of the rear downforce', 0.0, 1.0, 'pct'),
         ('span', 'Span', 0.8, 2.0, 'm'), ('chord', 'Chord', 0.15, 0.50, 'cm'), ('angle', 'Angle', 0, 20, 'deg'),
         ('height', 'Height above boot', 0.05, 0.60, 'cm'), ('fore_aft', 'Forward / back', -0.30, 0.30, 'cm'),
         ('mount', 'Mount style', WING_MOUNTS), ('mount_offset', 'Mount position', -0.15, 0.25, 'cm'),
@@ -90,7 +93,8 @@ SPEC = {
         ('overhang', 'Past the tail', 0.0, 0.15, 'cm'), ('drop', 'Lowered by', -0.02, 0.06, 'cm')]),
 }
 # settings that only mean something while another one has a certain value
-NEEDS = {('wing', 'flap_chord'): lambda w: w.elements == 2, ('wing', 'flap_angle'): lambda w: w.elements == 2,
+NEEDS = {('wing', 'stock_share'): lambda w: w.replace_stock,
+         ('wing', 'flap_chord'): lambda w: w.elements == 2, ('wing', 'flap_angle'): lambda w: w.elements == 2,
          ('wing', 'endplate_h'): lambda w: w.endplate != 'none', ('wing', 'endplate_len'): lambda w: w.endplate != 'none',
          ('splitter', 'tunnel_rise'): lambda s: s.underside != 'plain',
          **{('floor', n): lambda f: f.rear == 'diffuser'
@@ -144,6 +148,7 @@ def load_car(car_dir, kit):
     files, paths = B.load_source(car_dir)
     aero = physics.CarAero.from_data(files)
     m = model.read_model(paths[0])
+    found, stock_notes = B.strip_stock(m, kit)                  # the car's own wing comes off before anything is measured
     fit = analyse(m, kit.exclude_nodes)
     parts = {k: make_part(fit, kit, k) for k in KINDS}
     draws = []
@@ -159,7 +164,8 @@ def load_car(car_dir, kit):
         draws.append((v, n.idx.astype('u4'), tex, bool(mat.blend) or bool(n.flags[2]), mat.shader.startswith('ksPerPixelAT')))
     draws.sort(key=lambda d: d[3])                               # opaque first, see-through last (no depth sort)
     used = {d[2] for d in draws}
-    return SimpleNamespace(dir=car_dir, aero=aero, fit=fit, parts=parts, draws=draws,
+    return SimpleNamespace(dir=car_dir, aero=aero, fit=fit, parts=parts, draws=draws, swap=B.swaps(kit),
+                           stock=found, stock_notes=stock_notes,
                            textures={t.name: t.data for t in m.textures if t.name in used})
 
 
@@ -227,11 +233,12 @@ class Viewport(QOpenGLWidget):
         vbo, ibo = self.ctx.buffer(v.tobytes()), self.ctx.buffer(idx.tobytes())
         return self.ctx.vertex_array(self.prog, [(vbo, '3f 3f 2f', 'p', 'n', 'uv')], ibo), vbo, ibo
 
-    def set_scene(self, draws):
+    def set_scene(self, draws, keep_textures=False):
         def go():
-            for o in [o for d in self.draws for o in d[:3]] + list(self.tex.values()):
+            for o in [o for d in self.draws for o in d[:3]] + ([] if keep_textures else list(self.tex.values())):
                 o.release()
-            self.tex = {}
+            if not keep_textures:
+                self.tex = {}
             self.draws = [(*self._mesh(v, idx), tex, blend, atest) for v, idx, tex, blend, atest in draws]
         self.gl(go)
 
@@ -661,7 +668,27 @@ class Window(QtWidgets.QMainWindow):
     def changed(self, kind, name, value):
         setattr(getattr(self.kit, kind), name, value)
         self.sync_enabled()
-        self.regen(kind)
+        if not self.refit():
+            self.regen(kind)
+
+    def refit(self):
+        """Read and measure the car afresh if its own wing is now to come off, or to go back on. True if so."""
+        if self.car is None or B.swaps(self.kit) == self.car.swap:
+            return False
+        car, kit = self.car, Kit.from_dict(self.kit.to_dict())
+        self.say('taking the car\'s own wing off…' if B.swaps(kit) else 'putting the car\'s own wing back…')
+        self.work(lambda: load_car(car.dir, kit), self.refitted)
+        return True
+
+    def refitted(self, car):
+        if isinstance(car, Exception):
+            return self.say(f'Could not read the car again: {car}')
+        self.car = car
+        self.view.set_scene(car.draws, keep_textures=True)
+        for kind in KINDS:
+            self.view.set_part(kind, next(iter(car.parts[kind].meshes), None))
+        self.refresh()
+        self.say('the car\'s own wing is off' if car.stock else f'{car.dir.name} open')
 
     def crashed(self, text):
         self.crashes.append(text)
@@ -693,8 +720,9 @@ class Window(QtWidgets.QMainWindow):
     def refresh(self):
         """Balance and notes for the parts as they now stand."""
         aero, notes = self.car.aero, []
+        less, _, cut_notes = B.less_stock(aero, self.kit, self.car.stock)
         try:
-            self.rows = physics.balance(aero, self.wings(), SPEEDS)
+            self.rows = physics.balance(less, self.wings(), SPEEDS)
             self.balance.setText(balance_html(self.rows, physics.balance(aero, speeds=(200,))[0], aero.front_weight))
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
@@ -705,9 +733,11 @@ class Window(QtWidgets.QMainWindow):
             p = self.car.parts[kind]
             notes += [f'{"Partly fitted" if p.meshes else "Not fitted"} — {x}' for x in p.problems]
             why = [x.split(': ', 1)[-1] for x in p.problems]
+            if kind == 'wing' and self.car.swap and not self.car.stock:
+                why += self.car.stock_notes                      # asked to take a wing off a car that has none
             self.warns[kind].setText('\n'.join(w[:1].upper() + w[1:] for w in why))
             self.warns[kind].setVisible(bool(why))
-        notes += aero.notes
+        notes += [n[:1].upper() + n[1:] for n in self.car.stock_notes + cut_notes] + aero.notes
         self.notes.setText('\n'.join(f'• {n}' for n in notes) or 'Every enabled part fits this car.')
 
     def load_kit(self):
@@ -719,8 +749,9 @@ class Window(QtWidgets.QMainWindow):
         except Exception as e:  # noqa: BLE001
             return self.say(f'Could not load that kit: {e}')
         self.show_kit()
-        for kind in KINDS:
-            self.regen(kind)
+        if not self.refit():
+            for kind in KINDS:
+                self.regen(kind)
         self.say(f'kit loaded from {path}')
 
     def save_kit(self):
@@ -796,6 +827,8 @@ class Window(QtWidgets.QMainWindow):
         pct = '' if k['front_pct'] is None else f', {pct_text(k["front_pct"])}% front'
         lines = [f'{"Modified" if report.get("in_place") else "Built"} {dst}', f'Parts: {", ".join(report["parts"])}',
                  f'At 200 km/h: downforce {s["down_kg"]:.0f} → {k["down_kg"]:.0f} kg{pct}; drag {s["drag_n"]:.0f} → {k["drag_n"]:.0f} N']
+        if report['stock_wing']['removed']:
+            lines.insert(2, 'The car\'s own rear wing was taken off')
         if isinstance(placed, Exception):
             lines.append(f'Not installed: {placed}')
         elif placed:
@@ -895,6 +928,16 @@ class SelfTest(QtCore.QObject):
             expect(p.meshes and p.log['splitter'].get('tunnel_rise', 0) > 0.03, f'no tunnels in the splitter: {p.problems}')
             expect(f['splitter', 'tunnel_rise'].slider.isEnabled(), 'the tunnel height slider stays grey with tunnels chosen')
 
+        def own_wing():                                          # either it came off, or the editor says there is none
+            car, w = win.car, win.warns['wing']
+            expect(car.swap and f['wing', 'stock_share'].slider.isEnabled(), 'the share slider stays grey with the wing asked off')
+            if car.stock:
+                expect(B.less_stock(car.aero, win.kit, car.stock)[1] is None or 'goes with it' in win.notes.text(),
+                       'the wing came off and Notes does not say what went from the physics')
+            else:
+                expect(not w.isHidden() and 'no separate rear wing' in w.text(), f'no wing to take off and no reason shown: {w.text()}')
+            print('  own wing:', 'taken off' if car.stock else w.text())
+
         self.steps = [
             ('00_open', lambda: None),
             ('01_wing_tall_wide_steep', lambda: put('wing', span=1.8, height=0.45, angle=16)),
@@ -922,8 +965,10 @@ class SelfTest(QtCore.QObject):
             ('21_tunnels_checked', tunnels_made),
             ('22_tunnels_inside_the_bumper', lambda: (put('splitter', drop=0.0), pick('underside', 'cut', 'splitter'))),
             ('23_inside_checked', tunnels_made),
-            ('24_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
-            ('25_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
+            ('24_own_wing_asked_off', lambda: (cam(215, 18, 6.5), pick('replace_stock', True))),
+            ('25_own_wing_answered', own_wing),
+            ('26_built', lambda: win.buttons[BUILD].click()),
+            ('27_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
         ]
         self.timer = QtCore.QTimer(self, interval=100, timeout=self.tick)
         self.timer.start()

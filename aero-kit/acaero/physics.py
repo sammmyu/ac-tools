@@ -8,7 +8,7 @@ The coefficients given to the kit's parts are textbook placeholders, not measure
 """
 import math
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -268,6 +268,31 @@ def kit_wings(car, kit, anchors):
     return out
 
 
+# ---------------------------------------------------------------- the car's own wing, when the kit replaces it
+
+def stock_rear(car):
+    """The car's own aero section that its rear wing is part of, or None. The game's data seldom gives a wing a
+    section to itself: Kunos cars have one for the whole rear of the body, and that is the one found here, as the
+    highest section acting well behind the middle of the car that makes downforce as the car stands."""
+    back = [w for w in car.wings if w.pos[2] < -0.25 * car.wheelbase and w.chord * w.span > 0
+            and _look(w.cl, w.angle, 0.0) * w.cl_gain > 0]
+    return max(back, key=lambda w: w.pos[1], default=None)
+
+
+def less_stock_wing(car, share):
+    """The car's aero with its own rear wing taken off: (the car with `share` of the rear section's lift and drag
+    gone, what was cut as dict(index, name, keep)), or (the car as it was, None) where it has no such section.
+
+    The share is the user's estimate: nothing in the data says how much of the section is wing and how much is
+    the body under it. Drag goes by the same share as lift."""
+    w = stock_rear(car)
+    if w is None:
+        return car, None
+    keep = 1.0 - min(max(float(share), 0.0), 1.0)
+    cut = replace(w, cl_gain=w.cl_gain * keep, cd_gain=w.cd_gain * keep)
+    return replace(car, wings=[cut if x is w else x for x in car.wings]), dict(index=w.index, name=w.name, keep=keep)
+
+
 # ---------------------------------------------------------------- balance
 
 def balance(car, wings=(), speeds=(100, 150, 200, 250), rho=RHO):
@@ -306,10 +331,28 @@ def _append(data, block, eol):
     return data + (eol * 2 + block.strip('\n') + '\n').replace('\n', eol).encode('latin-1')
 
 
-def apply(files, wings):
+def _scale_gains(aero, index, keep):
+    """aero.ini with the CL_GAIN and CD_GAIN of [WING_index] multiplied by `keep`; a gain the section leaves out is 1."""
+    m = re.search(rb'(?ms)^[ \t]*\[WING_%d\][^\r\n]*(\r?\n)(.*?)(?=^[ \t]*\[|\Z)' % index, aero)
+    assert m, f'aero.ini has no [WING_{index}] to take the car\'s own wing off'
+    body = m[2]
+    for key in (b'CL_GAIN', b'CD_GAIN'):
+        line = re.search(rb'(?m)^([ \t]*%s[ \t]*=[ \t]*)([^;\r\n]*?)([ \t]*(?:;[^\r\n]*)?\r?)$' % key, body)
+        if line:
+            new = b'%s%g%s' % (line[1], _num(line[2].decode('latin-1'), 1.0) * keep, line[3])
+            body = body[:line.start()] + new + body[line.end():]
+        else:
+            body = b'%s=%g%s' % (key, keep, m[1]) + body
+    return aero[:m.start(2)] + body + aero[m.end(2):]
+
+
+def apply(files, wings, cut=None):
     """The car's data with the wings added: aero.ini sections, their lookup tables and the pit setup entry.
 
     Existing wings keep their numbers, because setup.ini and the dynamic controllers refer to them by number.
+    `cut` is what less_stock_wing() took off for a wing of the car's own that is being replaced: that section's
+    gains are scaled, and its pit setup entry goes, since there is no longer a wing there to adjust. The kit's
+    wing takes that entry's place on the AERO tab.
     """
     out = Data(files)
     out.header = getattr(files, 'header', b'')
@@ -317,6 +360,15 @@ def apply(files, wings):
     eol = '\r\n' if b'\r\n' in aero else '\n'
     n = max((int(i) for i in re.findall(rb'(?m)^[ \t]*\[WING_(\d+)\]', aero)), default=-1) + 1
     setup = out.get('setup.ini', b'')
+    place = None
+    if cut:
+        aero = _scale_gains(aero, cut['index'], cut['keep'])
+        # only the entry's own lines: comment banners below it belong to whatever comes next
+        old = re.search(rb'(?m)^[ \t]*\[WING_%d\][^\r\n]*\r?\n(?:[ \t]*[A-Za-z_0-9]+[ \t]*=[^\r\n]*(?:\r?\n|\Z))*' % cut['index'], setup)
+        if old:
+            was = _ini(old[0]).get(f'WING_{cut["index"]}', {})
+            place = (was.get('POS_X'), was.get('POS_Y')) if was.get('TAB') == 'AERO' and 'POS_Y' in was else None
+            setup = setup[:old.start()] + setup[old.end():]
     for w in wings:
         low = w.name.lower()
         luts = {'LUT_AOA_CL': (f'aerokit_{low}_AOA_CL.lut', w.cl), 'LUT_AOA_CD': (f'aerokit_{low}_AOA_CD.lut', w.cd),
@@ -356,6 +408,9 @@ ZONE_RIGHT_CD=0
             s = w.setup
             rows = [float(v['POS_Y']) for v in _ini(setup).values() if v.get('TAB') == 'AERO' and 'POS_Y' in v]
             row = max(rows) + 1 if rows else 0      # below whatever the car's AERO tab already holds
+            col = 0.5
+            if place and w.kind == 'wing':          # where the car's own wing was adjusted until now
+                col, row = _num(place[0], 0.5), _num(place[1])
             setup = _append(setup, f"""
 [WING_{n}]
 SHOW_CLICKS=0
@@ -364,7 +419,7 @@ NAME={s['NAME']}
 MIN={s['MIN']}
 MAX={s['MAX']}
 STEP={s['STEP']}
-POS_X=0.5
+POS_X={col:g}
 POS_Y={row:g}
 HELP={s['HELP']}
 """, '\r\n' if b'\r\n' in setup else eol)
