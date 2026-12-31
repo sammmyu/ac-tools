@@ -1,0 +1,87 @@
+{
+  "category": "tyres",
+  "title": "Tyres",
+  "about": "Tyre makers publish no grip curves. Each tyre here is the car's own nearest compound, with its grip scaled by the gap published back-to-back tests found between the two.",
+  "sources": {
+    "autobild-2026": {"title": "Auto Bild Sportscars 2026 track-day tyre test, BMW M2 (via Tyre Reviews)", "url": "https://www.tyrereviews.com/Tyre-Tests/2026-AutoBild-Track-Day-Tyre-Test.htm"},
+    "tirerack-2024": {"title": "Tire Rack 2024 Extreme Performance test 5 part 2, BMW M2", "url": "https://www.tirerack.com/tires/tests/testDisplay.jsp?ttid=332"},
+    "tyrereviews-2019": {"title": "AutoMail.ru 2019 17 inch track-day tyre test, MX-5 Cup (via Tyre Reviews)", "url": "https://www.tyrereviews.com/Tyre-Tests/2019-17-inch-Track-Day-Tyre-Test.htm"},
+    "tyrereviews-2021": {"title": "Tyre Reviews 2021, Pilot Sport 4S against Cup 2", "url": "https://www.tyrereviews.com/Tyre-Tests/Michelin-Pilot-Sport-4S-vs-Cup-2-vs-Goodyear-SuperCar-3-vs-3R-vs-R888R.htm"},
+    "yokohama-a052": {"title": "Yokohama Japan, Advan A052 size table", "url": "https://www.y-yokohama.com/product/tire/advan_a052_size/"},
+    "yokohama-ad09": {"title": "Yokohama Japan, Advan Neova AD09 size table", "url": "https://www.y-yokohama.com/product/tire/advan_ad09_size/"},
+    "utqg-a052": {"title": "tiresize.com, Advan A052", "url": "https://tiresize.com/tires/Yokohama/ADVAN-A052.htm"},
+    "utqg-ad09": {"title": "tiresize.com, Advan Neova AD09", "url": "https://tiresize.com/tires/Yokohama/ADVAN-Neova-AD09.htm"},
+    "estimate": {"title": "This tool's own estimate", "url": ""}
+  },
+  "classes": {
+    "about": "Peak dry grip of a class of tyre against a track-day semi-slick, worked out from lap-time gaps: a 1% gap in lap time is taken as a 2% gap in grip.",
+    "max_performance": {"name": "Max-performance street tyre (Pilot Sport 4S class)", "grip": 0.955, "source": "tirerack-2024", "confidence": "medium"},
+    "cup2": {"name": "Track-day semi-slick (Cup 2 / Trofeo R class)", "grip": 1.0, "source": "autobild-2026", "confidence": "medium"}
+  },
+  "parts": [
+    {
+      "id": "yokohama-advan-a052",
+      "name": "Yokohama Advan A052",
+      "short": "A52",
+      "summary": "Level with a Cup 2 over one lap; goes off when hot and wears fast",
+      "treadwear": {"value": 200, "source": "utqg-a052", "confidence": "medium"},
+      "tread_mm": {"value": 5.7, "source": "yokohama-a052", "confidence": "high"},
+      "grip": {"class": "cup2", "scale": 1.0, "range": [0.97, 1.02], "source": "autobild-2026", "confidence": "medium",
+               "note": "BMW M2 lap: A052 150.11 s, Cup 2 150.58 s. MX-5: A052 90.30 s, Trofeo R 90.24 s."},
+      "heat_fade": {"value": 0.034, "source": "autobild-2026", "confidence": "low",
+                    "note": "Share of grip lost above its temperature window. On laps 3 to 6 of a six-lap run the A052 averaged 1.7% slower than the Cup 2."},
+      "wear_rate": {"value": 1.5, "source": "tyrereviews-2019", "confidence": "low",
+                    "note": "The test calls its 200 treadwear optimistic and 100 to 120 more realistic."},
+      "sizes": {
+        "source": "yokohama-a052", "confidence": "high",
+        "235/40R18": {"diameter_mm": 645, "rim_in": [8, 9.5], "weight_kg": 10.4},
+        "245/40R18": {"diameter_mm": 653, "rim_in": [8, 9.5], "weight_kg": 10.9},
+        "255/35R18": {"diameter_mm": 635, "rim_in": [8.5, 10], "weight_kg": 10.8},
+        "255/40R18": {"diameter_mm": 661, "rim_in": [8.5, 10], "weight_kg": 11.4},
+        "265/35R18": {"diameter_mm": 643, "rim_in": [9, 10.5], "weight_kg": 11.1},
+        "265/40R18": {"diameter_mm": 669, "rim_in": [9, 10.5], "weight_kg": 11.7},
+        "275/40R18": {"diameter_mm": 677, "rim_in": [9, 11], "weight_kg": 11.9},
+        "295/30R18": {"diameter_mm": 635, "rim_in": [10, 11], "weight_kg": 11.8},
+        "295/35R18": {"diameter_mm": 663, "rim_in": [10, 11.5], "weight_kg": 12.5},
+        "245/35R19": {"diameter_mm": 655, "rim_in": [8, 9.5], "weight_kg": 10.6},
+        "255/35R19": {"diameter_mm": 661, "rim_in": [8.5, 10], "weight_kg": 11.3},
+        "265/35R19": {"diameter_mm": 669, "rim_in": [9, 10.5], "weight_kg": 11.7},
+        "275/35R19": {"diameter_mm": 675, "rim_in": [9, 11], "weight_kg": 12.0},
+        "285/35R19": {"diameter_mm": 683, "rim_in": [9.5, 11], "weight_kg": 12.8},
+        "295/30R19": {"diameter_mm": 661, "rim_in": [10, 11], "weight_kg": 12.5}
+      }
+    },
+    {
+      "id": "yokohama-advan-neova-ad09",
+      "name": "Yokohama Advan Neova AD09",
+      "short": "AD9",
+      "summary": "A step under a semi-slick on grip; steady from lap to lap",
+      "treadwear": {"value": 200, "source": "utqg-ad09", "confidence": "medium"},
+      "tread_mm": {"value": 6.5, "source": "yokohama-ad09", "confidence": "high"},
+      "grip": {"class": "cup2", "scale": 0.98, "range": [0.95, 0.99], "source": "tirerack-2024", "confidence": "medium",
+               "note": "BMW M2 lap: A052 1:39.92, AD09 1:40.48, Pilot Sport 4S 1:42.37. Five tests put it 0.15% to 2.4% behind the A052."},
+      "heat_fade": {"value": 0.0, "source": "tirerack-2024", "confidence": "low", "note": "Described as consistent lap after lap."},
+      "wear_rate": {"value": 1.0, "source": "estimate", "confidence": "estimate", "note": "No measured wear found; left as the car's own compound."},
+      "sizes": {
+        "source": "yokohama-ad09", "confidence": "high",
+        "235/40R18": {"diameter_mm": 645, "rim_in": [8, 9.5], "weight_kg": 11.2},
+        "245/40R18": {"diameter_mm": 653, "rim_in": [8, 9.5], "weight_kg": 11.8},
+        "255/35R18": {"diameter_mm": 635, "rim_in": [8.5, 10], "weight_kg": 11.4},
+        "255/40R18": {"diameter_mm": 661, "rim_in": [8.5, 10], "weight_kg": 12.1},
+        "265/35R18": {"diameter_mm": 643, "rim_in": [9, 10.5], "weight_kg": 12.0},
+        "265/40R18": {"diameter_mm": 669, "rim_in": [9, 10.5], "weight_kg": 12.6},
+        "275/40R18": {"diameter_mm": 677, "rim_in": [9, 11], "weight_kg": 13.1},
+        "285/30R18": {"diameter_mm": 629, "rim_in": [9.5, 10.5], "weight_kg": 12.5},
+        "295/30R18": {"diameter_mm": 635, "rim_in": [10, 11], "weight_kg": 13.1},
+        "295/35R18": {"diameter_mm": 663, "rim_in": [10, 11.5], "weight_kg": 13.4},
+        "245/35R19": {"diameter_mm": 655, "rim_in": [8, 9.5], "weight_kg": 11.8},
+        "255/35R19": {"diameter_mm": 661, "rim_in": [8.5, 10], "weight_kg": 12.6},
+        "265/35R19": {"diameter_mm": 669, "rim_in": [9, 10.5], "weight_kg": 12.5},
+        "275/30R19": {"diameter_mm": 649, "rim_in": [9, 10], "weight_kg": 12.4},
+        "275/35R19": {"diameter_mm": 675, "rim_in": [9, 11], "weight_kg": 13.5},
+        "285/35R19": {"diameter_mm": 683, "rim_in": [9.5, 11], "weight_kg": 13.5},
+        "295/30R19": {"diameter_mm": 661, "rim_in": [10, 11], "weight_kg": 13.9}
+      }
+    }
+  ]
+}

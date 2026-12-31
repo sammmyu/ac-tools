@@ -1,0 +1,330 @@
+"""A build, which is the parts chosen for one car and how they are set, and what each part does to the car's data.
+
+The parts go on in a fixed order: weight, tyres, coilovers, power. Coilovers come after weight because ride height
+and damping are worked out for the car as it will weigh, and against the car as it came, so the same build always
+gives the same car whatever was on it before."""
+import json
+import math
+import re
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+
+from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, block, compounds, eol, facts, fmt, ini, num, pit_entry,
+                  power_curve, put, set_pit_entry, setv, table, table_text, text)
+
+GRIP = ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF')     # every number a compound's grip is read from
+HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the car sits now
+HEIGHT_MENU = (30, 10)          # mm the pit menu then lets it go down and up from there
+FADE_OVER = 20.0                # a tyre that goes off when hot has lost its whole share this many degrees past its window
+# where each damper adjuster goes on the pit menu's DAMPERS tab (row, help text), as the game's own race cars have them
+DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_REBOUND': (2, 'REBOUND'),
+              'DAMP_FAST_REBOUND': (3, 'FREBOUND')}
+# a compound's class where the catalogue has no profile of the car, from what the game's own cars call theirs
+CLASS_BY_NAME = (('semi', 'cup2'), ('street', 'max_performance'))
+
+
+@dataclass
+class Build:
+    coilovers: dict = None      # {'part': id, 'ride_height_mm': [front, rear], 'clicks': {adjuster: clicks from soft}}
+    tyres: list = field(default_factory=list)       # part ids; the first becomes the tyre the car starts on
+    weight: str = 'full'        # a level of the weight category
+    power: float = 0.0          # percent on the whole torque curve
+    suffix: str = 'tuned'       # a new car's folder is <car>_<suffix>
+
+    def to_dict(self):
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, d):
+        unknown = set(d) - {f.name for f in fields(cls)}
+        assert not unknown, f'unknown build settings: {sorted(unknown)}'
+        b = cls(**d)
+        if b.coilovers:
+            unknown = set(b.coilovers) - {'part', 'ride_height_mm', 'clicks'}
+            assert not unknown and 'part' in b.coilovers, f'coilover settings need "part" and may not have {sorted(unknown)}'
+        return b
+
+    def save(self, path):
+        Path(path).write_text(json.dumps(self.to_dict(), indent=2), 'utf-8')
+
+    @classmethod
+    def load(cls, path):
+        return cls.from_dict(json.loads(Path(path).read_text('utf-8')))
+
+    @property
+    def empty(self):
+        return not (self.coilovers or self.tyres or self.power) and self.weight == 'full'
+
+
+def apply(files, build, cat, car_name, say=lambda *a: None):
+    """The car's data with the build on it, and a report of what each part did. `files` is the car as it came
+    and is not changed."""
+    out = files.copy()
+    before, profile = Car.read(out), cat.profile(car_name)
+    report = dict(car=car_name, platform=profile and profile['platform'], before=facts(out), parts={}, notes=[])
+    for fit in (_weight, _tyres, _coilovers, _power):
+        fit(out, build, cat, profile, before, report)
+    report['after'] = facts(out)
+    for n in report['notes']:
+        say(f'  {n}')
+    return out, report
+
+
+# ---------------------------------------------------------------- weight
+
+def _weight(files, build, cat, profile, before, report):
+    level = cat.part('weight', build.weight)
+    pct = level['percent']['value']
+    if not pct:
+        return
+    mass = round(before.mass * (1 + pct / 100))
+    put(files, 'car.ini', setv(text(files, 'car.ini'), 'BASIC', 'TOTALMASS', mass))
+    report['parts']['weight'] = dict(name=level['name'], percent=pct, mass=mass, change_kg=mass - before.mass)
+
+
+# ---------------------------------------------------------------- tyres
+
+def compound_class(name, profile):
+    known = {k.lower(): v for k, v in (profile or {}).get('compounds', {}).items() if k not in ('about', 'source', 'confidence')}
+    low = name.strip().lower()
+    return known.get(low) or next((c for word, c in CLASS_BY_NAME if word in low), None)
+
+
+def reference(tyre, cars, cat, profile):
+    """The car's compound nearest in grip to this tyre, and what its grip is to be multiplied by to make the tyre."""
+    classes, want = cat.tyres['classes'], tyre['grip']
+    target = classes[want['class']]['grip'] * want['scale']
+    known = [(c, classes[k]['grip']) for c in cars for k in [compound_class(c['name'], profile)] if k in classes]
+    assert known, ('none of this car\'s compounds (' + ', '.join(c['name'] for c in cars) + ') is a class of tyre the '
+                   'catalogue knows, so there is nothing to scale a real tyre from')
+    ref, grip = min(known, key=lambda cg: abs(math.log(target / cg[1])))
+    return ref, target / grip
+
+
+def size_made(tyre, width, radius):
+    """The size this tyre is made in that matches a wheel's width and rolling radius, or None."""
+    for size, s in tyre.get('sizes', {}).items():
+        m = re.fullmatch(r'(\d{3})/(\d{2})R(\d{2})', size)
+        if m and int(m[1]) == round(width * 1000) and abs(s['diameter_mm'] - 2000 * radius) <= 8:
+            return size
+    return None
+
+
+def _hot_curve(rows, fade):
+    """A grip-against-temperature table for a tyre that goes off when hot: past the top of its window it loses
+    `fade` of its grip, all of it FADE_OVER degrees on."""
+    rows = sorted(rows)
+    top = max(y for _, y in rows)
+    edge = max(x for x, y in rows if y >= top - 1e-6)
+    knee = edge + FADE_OVER
+    if all(abs(x - knee) > 1e-6 for x, _ in rows) and rows[-1][0] > knee:
+        (x0, y0), (x1, y1) = max(r for r in rows if r[0] < knee), min(r for r in rows if r[0] > knee)
+        rows = sorted(rows + [(knee, y0 + (y1 - y0) * (knee - x0) / (x1 - x0))])
+    return [(x, max(0.0, y - fade * min(1.0, max(0.0, x - edge) / FADE_OVER))) for x, y in rows]
+
+
+def _tyres(files, build, cat, profile, before, report):
+    if not build.tyres:
+        return
+    assert len(set(build.tyres)) == len(build.tyres), 'the same tyre is in the build twice'
+    t, fitted = text(files, 'tyres.ini'), []
+    nl, cars = eol(t), compounds(t)
+    for part_id in build.tyres:
+        tyre = cat.part('tyres', part_id)
+        ref, factor = reference(tyre, cars, cat, profile)
+        n = max(c['index'] for c in compounds(t)) + 1
+        slug = re.sub(r'[^a-z0-9]', '', tyre['short'].lower())
+        fade, wear = tyre['heat_fade']['value'], tyre['wear_rate']['value']
+        made = {}
+        for axle, sec in AXLES:
+            b = block(t, sec + ref['suffix'])
+            b = re.sub(r'\[[^\]]*\]', f'[{sec}_{n}]', b, count=1)
+            b = setv(setv(b, f'{sec}_{n}', 'NAME', tyre['name']), f'{sec}_{n}', 'SHORT_NAME', tyre['short'])
+            own = ini(b)[f'{sec}_{n}']
+            for key in GRIP:
+                if key in own and factor != 1:
+                    b = setv(b, f'{sec}_{n}', key, fmt(num(own[key]) * factor, 4))
+            if wear != 1 and own.get('WEAR_CURVE', '') in files:    # the same wear comes in fewer kilometres
+                name = f'{slug}_wear_{axle}.lut'
+                assert name not in files, f'{name} already exists in the car data'
+                files[name] = table_text([(x / wear, y) for x, y in table(text(files, own['WEAR_CURVE']))], nl).encode('latin-1')
+                b = setv(b, f'{sec}_{n}', 'WEAR_CURVE', name)
+            th = re.sub(r'\[[^\]]*\]', f'[THERMAL_{sec}_{n}]', block(t, f'THERMAL_{sec}{ref["suffix"]}'), count=1)
+            curve = ini(th)[f'THERMAL_{sec}_{n}'].get('PERFORMANCE_CURVE', '')
+            if fade and curve in files:
+                name = f'{slug}_heat_{axle}.lut'
+                assert name not in files, f'{name} already exists in the car data'
+                files[name] = table_text(_hot_curve(table(text(files, curve)), fade), nl).encode('latin-1')
+                th = setv(th, f'THERMAL_{sec}_{n}', 'PERFORMANCE_CURVE', name)
+            t = append(append(t, b), th)
+            made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle])
+        if not fitted:                                  # the car starts on the first tyre of the build
+            t = setv(t, 'COMPOUND_DEFAULT', 'INDEX', n) if 'COMPOUND_DEFAULT' in ini(t) else append(t, f'[COMPOUND_DEFAULT]\nINDEX={n}')
+        if not all(made.values()):
+            report['notes'].append(f'{tyre["name"]} is not listed in this car\'s tyre size on ' +
+                                   ' or '.join(a for a in made if not made[a]) + ': it is fitted in the car\'s own size all the same')
+        fitted.append(dict(id=part_id, name=tyre['name'], index=n, made_from=ref['name'], grip_factor=factor, sizes=made))
+    put(files, 'tyres.ini', t)
+    report['parts']['tyres'] = fitted
+
+
+# ---------------------------------------------------------------- coilovers
+
+def wheel_rates(part, cat, profile, now):
+    """Wheel rates in N/m for this kit on this car, and how they were arrived at: a real kit's springs through the
+    car's motion ratios where the catalogue has both, else the car's own rates scaled to the tier's ride frequency."""
+    fit = part.get('fitments', {}).get(profile['platform']) if profile else None
+    if fit and 'motion_ratio' in profile:
+        mr, springs = profile['motion_ratio'], fit['springs_n_mm']
+        ratio = dict(front=mr['front_spring'],
+                     rear=mr['rear_damper'] if fit['rear_spring'] == 'coilover' else mr[f'rear_spring_{fit["rear_spring"]}'])
+        return ({a: springs[a] * 1000 * ratio[a] ** 2 for a, _ in AXLES},
+                dict(kind='real kit', based_on=fit['based_on'], springs_n_mm={a: springs[a] for a, _ in AXLES},
+                     motion_ratio=ratio, confidence=springs['confidence']), fit)
+    target = part['frequency_hz']['value']
+    scale = (target / ((now.front.frequency + now.rear.frequency) / 2)) ** 2
+    return ({a: now.axle(a).rate * scale for a, _ in AXLES},
+            dict(kind='derived', frequency_hz=target, scale=scale, confidence='estimate'), None)
+
+
+def default_clicks(part):
+    return {a['id']: a['baseline'] for a in part['adjusters']}
+
+
+def _coilovers(files, build, cat, profile, before, report):
+    c = build.coilovers
+    if not c:
+        return
+    part, now = cat.part('coilovers', c['part']), Car.read(files)      # `now` has the build's weight already
+    rates, basis, fit = wheel_rates(part, cat, profile, now)
+    heights = c.get('ride_height_mm') or [0, 0]
+    clicks = {**default_clicks(part), **(c.get('clicks') or {})}
+    unknown = set(clicks) - set(default_clicks(part))
+    assert not unknown, f'{part["name"]} has no adjuster {sorted(unknown)}'
+    adjuster = {a['sets']: a for a in part['adjusters']}
+    spans, extra = cat.coilovers['click_span'], (fit or {}).get('bump_travel_mm', {})
+    sus = text(files, 'suspensions.ini')
+    has_menu = 'setup.ini' in files
+    setup = text(files, 'setup.ini') if has_menu else ''
+    if not has_menu:
+        report['notes'].append('this car has no pit menu file, so the dampers and ride height cannot be adjusted in the pits')
+    done = dict(name=part['name'], basis=basis, axles={}, clicks=clicks)
+
+    for (axle, sec), rise in zip(AXLES, heights):
+        assert HEIGHT_RANGE[0] <= rise <= HEIGHT_RANGE[1], f'ride height change {rise} mm is outside {HEIGHT_RANGE}'
+        a0, a1, old = before.axle(axle), now.axle(axle), ini(sus)[sec]
+
+        def place(key, value, was, step=None, below=0, above=0, new=None):
+            """Write one value, on a step of its pit-menu entry. An entry the kit owns is made or redrawn; one the
+            car already had is moved along with the value, keeping as many steps either side of it as before."""
+            nonlocal sus, setup
+            unit = UNIT.get(key, 1.0)
+            d = round(value / unit)
+            for wheel, x in WHEELS[axle]:
+                name, had = f'{key}_{wheel}', pit_entry(setup, f'{key}_{wheel}')
+                if step is not None:
+                    add = None if new is None else {**new, 'NAME': new['NAME'].format(wheel), 'POS_X': x, 'HELP': new['HELP'].format(wheel)}
+                    setup = set_pit_entry(setup, name, d, max(1, round(step / unit)), below, above, add)
+                elif had:
+                    lo, hi, st = had
+                    d0 = round(was / unit)
+                    grow = abs(value / was) if key not in ('ROD_LENGTH', 'PACKER_RANGE') and was else 1.0
+                    setup = set_pit_entry(setup, name, d, max(1, round(st * grow)), round((d0 - lo) / st), round((hi - d0) / st))
+                else:
+                    continue
+                value = d * unit        # only a value with a menu entry has to sit on a step
+            sus = setv(sus, sec, key, fmt(value, 5))
+            return value
+
+        rate = place('SPRING_RATE', round(rates[axle], -2), a0.rate)
+        if num(old.get('PROGRESSIVE_SPRING_RATE')):         # the kit's springs are linear
+            sus = setv(sus, sec, 'PROGRESSIVE_SPRING_RATE', 0)
+
+        # the car is put back at the height it sat at, on its new springs and at its new weight, then moved
+        sag = a1.sprung * G / rate
+        rod = place('ROD_LENGTH', a0.height + sag + rise / 1000, a0.rod, step=0.001, below=HEIGHT_MENU[0], above=HEIGHT_MENU[1],
+                    new=dict(SHOW_CLICKS=2, TAB='SUSPENSIONS', NAME='Height {}', POS_Y=2 if axle == 'front' else 7,
+                             HELP='HELP_{}_RODLENGTH') if has_menu else None)
+        more = extra.get(axle, 0) / 1000                    # a shorter damper body gives travel back
+        if more:
+            sus = setv(sus, sec, 'BUMPSTOP_UP', fmt(a0.bump_up + more, 5))
+        if a0.packer > 0:                                   # the bump rubbers sit on the damper, so they move with it
+            place('PACKER_RANGE', max(0.001, a0.packer + rod - a0.rod + more), a0.packer)
+
+        # damping keeps the share of critical the car came with, on the new springs and at the new weight
+        keep = math.sqrt(rate * a1.sprung / (a0.rate * a0.sprung))
+        damping = {}
+        for key in DAMPING:
+            if key not in a0.damping:
+                continue
+            base, adj = a0.damping[key] * keep, adjuster.get(key)
+            if adj and has_menu:
+                lo, hi = spans['fast' if 'FAST' in key else 'slow']
+                step, n, at = base * (hi - lo) / adj['clicks'], adj['clicks'], clicks[adj['id']]
+                assert 0 <= at <= n, f'{adj["label"]} has {n} clicks, not {at}'
+                row, help_ = DAMPER_ROW[key]
+                damping[key] = place(key, round(base) + (at - adj['baseline']) * max(1, round(step)), a0.damping[key],
+                                     step=step, below=at, above=n - at,
+                                     new=dict(SHOW_CLICKS=1, TAB='DAMPERS', NAME=adj['label'],
+                                              POS_Y=row + (0 if axle == 'front' else 5), HELP=f'HELP_{{}}_DAMPER_{help_}'))
+            else:
+                damping[key] = place(key, round(base), a0.damping[key])
+        done['axles'][axle] = dict(rate=rate, rod=rod, ride_height_mm=rise, bump_travel_mm=1000 * more, damping=damping)
+
+    if basis['kind'] == 'derived' and basis['scale'] < 1:
+        report['notes'].append(f'this car is already stiffer than {part["name"].lower()}: fitting them softens it')
+    put(files, 'suspensions.ini', sus)
+    if has_menu:
+        put(files, 'setup.ini', setup)
+    report['parts']['coilovers'] = done
+
+
+# ---------------------------------------------------------------- power
+
+def _power(files, build, cat, profile, before, report):
+    pct = build.power
+    lo, hi = cat.power['range_percent']
+    assert lo <= pct <= hi, f'power change {pct}% is outside {lo} to {hi}'
+    if not pct:
+        return
+    f = 1 + pct / 100
+    name, _ = power_curve(files)
+    t, n = re.subn(r'(?m)^([ \t]*[-+]?[\d.]+[ \t]*\|[ \t]*)([-+]?[\d.]+)', lambda m: m[1] + fmt(float(m[2]) * f, 2), text(files, name))
+    assert n, f'{name} has no torque values to scale'
+    put(files, name, t)
+    done = dict(percent=pct, curve=name)
+    drive = text(files, 'drivetrain.ini') if 'drivetrain.ini' in files else ''
+    clutch = num(ini(drive).get('CLUTCH', {}).get('MAX_TORQUE'))
+    if f > 1 and clutch:            # or the clutch the car came with would slip under the extra torque
+        done['clutch_nm'] = math.ceil(clutch * f)
+        put(files, 'drivetrain.ini', setv(drive, 'CLUTCH', 'MAX_TORQUE', done['clutch_nm']))
+    report['parts']['power'] = done
+
+
+# ---------------------------------------------------------------- the showroom card
+
+def card(t, before, after):
+    """The car's showroom card (ui_car.json, as text) with its power, torque, weight and curves brought into line
+    with what the build did. Figures the card does not give as plain numbers are left as they are."""
+    f = after['power_kw'] / before['power_kw'] if before['power_kw'] else 1.0
+    dkg = after['mass'] - before['mass']
+
+    def number(key, change, places=0):
+        nonlocal t
+        m = re.search(rf'("{key}"\s*:\s*")(\d+(?:\.\d+)?)', t)
+        if not m:
+            return None
+        v = change(float(m[2]))
+        t = t[:m.start(2)] + f'{v:.{places}f}' + t[m.end(2):]
+        return v
+
+    bhp, _, kg = number('bhp', lambda v: v * f), number('torque', lambda v: v * f), number('weight', lambda v: v + dkg)
+    if bhp and kg:
+        number('pwratio', lambda v: kg / bhp, 2)
+    if f != 1:
+        for key in ('torqueCurve', 'powerCurve'):
+            m = re.search(rf'"{key}"\s*:\s*\[((?:\s*\[[^\[\]]*\]\s*,?)*)', t)
+            if m:
+                pairs = re.sub(r'(\[\s*"?[\d.]+"?\s*,\s*"?)([\d.]+)', lambda p: p[1] + f'{float(p[2]) * f:.0f}', m[1])
+                t = t[:m.start(1)] + pairs + t[m.end(1):]
+    return t

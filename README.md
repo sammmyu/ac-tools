@@ -6,6 +6,7 @@ Personal tools for working with Assetto Corsa car mods. Each tool lives in its o
 |---|---|
 | [rhd-converter](rhd-converter/) | Converts a car between left- and right-hand drive and installs it nested under the original. |
 | [aero-kit](aero-kit/) | Fits a rear wing, front splitter and canards to a car with matching aero physics, nested under the original. |
+| [parts-catalogue](parts-catalogue/) | A modding shop: fits coilovers, tyres, a weight level and a power change from a catalogue of real-world numbers. |
 
 ## Setup
 
@@ -13,9 +14,9 @@ One shared virtual environment at the repo root; each tool is installed into it 
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -e "rhd-converter[dev]" -e "aero-kit[dev]"
+.venv\Scripts\python.exe -m pip install -e "rhd-converter[dev]" -e "aero-kit[dev]" -e "parts-catalogue[dev]"
 ```
 
-`aero-kit` uses the model reader from `rhd-converter`, so install both.
+`aero-kit` and `parts-catalogue` use the car data reader and the shared backup from `rhd-converter`, so install all three: a car that carries both an aero kit and parts needs both tools there to be made again.
 
 No game or mod assets belong in this repo. Converted cars, previews and other generated output go to `build/` and `out/` folders, which are ignored.

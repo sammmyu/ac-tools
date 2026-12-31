@@ -1,0 +1,121 @@
+# parts-catalogue
+
+A modding shop for Assetto Corsa cars. You pick parts from a catalogue, and the tool writes what they do into the car's data files: either as a new car folder (`<car>_tuned`) that Content Manager nests under the original, or on the car folder itself with its original files kept for undo.
+
+The catalogue holds real-world numbers, never values for the game's files. A spring is 110 N/mm with the document it was published in; what that makes the car's wheel rate is worked out from the car when the part is fitted. That is what lets one catalogue work on any car.
+
+Early version. Nothing has been driven in the game yet; see Known limits.
+
+## What it fits
+
+| Slot | Choices | Where the numbers come from |
+|---|---|---|
+| Coilovers | Street, Clubsport, Track | On a car the catalogue has a fitment for, a real kit's springs. On any other car, the car's own wheel rates scaled to the tier's ride frequency. |
+| Tyres | Yokohama Advan A052, Advan Neova AD09 | The car's own nearest compound, with its grip scaled by the gap published back-to-back tests found. |
+| Weight | Full interior, Clubsport (-6%), Gutted (-13%) | A flat share of the car's mass. An estimate. |
+| Power | A percentage, -20 to +50 | The whole torque curve scaled. |
+
+The only car with real coilover fitments so far is the BMW M3 E90/E92/E93:
+
+| Tier | Springs front / rear | Taken from |
+|---|---|---|
+| Street | 60 / 120 N/mm | Öhlins Road & Track |
+| Clubsport | 110 / 120 N/mm | KW Clubsport 2-way |
+| Track | 140 / 200 N/mm | Öhlins Advanced Trackday TTX |
+
+Each tier also gives the pit menu the damper adjusters a kit of its kind has: rebound on Street; rebound and compression on Clubsport; rebound, low-speed and high-speed compression on Track. All three add ride height.
+
+## Use
+
+From the repo root, after the setup in the top-level README.
+
+Open the shop on a car:
+
+```powershell
+.venv\Scripts\python.exe -m acparts "C:\Program Files (x86)\Steam\steamapps\common\assettocorsa\content\cars\bmw_m3_e92_s1"
+```
+
+Change the path to match where your game is installed.
+
+Pick a slot on the left, a part in the middle, and read its numbers and their sources on the right. The table underneath shows the car before and after. Then choose where the build goes (see the next section). The choices can be saved to a JSON file and loaded again, on this car or another.
+
+Build without the shop, from a saved file:
+
+```powershell
+.venv\Scripts\python.exe -m acparts "C:\...\content\cars\bmw_m3_e92_s1" --build --parts my_build.json
+```
+
+- Without `--install` it only builds into `parts-catalogue\build\`.
+- `--install` copies the built car next to the source car. An existing folder is only replaced if this tool created it (it contains `.acparts_generated`).
+- `--in-place` puts the parts on the car folder itself; `--revert` takes them off.
+- `--list` prints what the catalogue holds.
+
+A build file looks like this; anything left out stays as the car came:
+
+```json
+{
+  "coilovers": {"part": "clubsport", "ride_height_mm": [-10, -10], "clicks": {"rebound": 9}},
+  "tyres": ["yokohama-advan-a052"],
+  "weight": "clubsport",
+  "power": 5,
+  "suffix": "tuned"
+}
+```
+
+Tests (most use a made-up car and need no game; the rest use the BMW from the game install and skip without it):
+
+```powershell
+.venv\Scripts\python.exe -m pytest parts-catalogue
+```
+
+## New car or in place
+
+| | New car | In place |
+|---|---|---|
+| The original car | Not touched | Its data and showroom card are rewritten |
+| Undo | Delete the new folder | "Undo modification" in the shop, or `--revert` |
+| Online, and setups saved for the car | The new car is a different car | Still the same car by name, but its data no longer matches anyone else's |
+| With aero-kit on the same car | The new car starts from the original, without the aero | Both stay on the car; the aero is worked out again for the car the parts leave |
+
+Changes in place go through the backup every tool here shares (`acrhd.layers`), so the parts and an aero kit can be put on, changed and taken off in any order.
+
+## How each part is worked out
+
+**Order.** Weight, tyres, coilovers, power, always from the car's original files. Coilovers come after weight because ride height and damping are set for the car as it will weigh.
+
+**Coilovers.**
+- Wheel rate is spring rate × motion ratio², with the ratios from the car's profile in the catalogue.
+- The car is put back at the height it sat at, then moved by the ride-height setting.
+- The stops move with the damper, and a kit whose maker publishes extra bump travel gets it.
+- Each damper setting keeps the share of critical damping the car came with.
+- An adjuster's clicks run in equal steps either side of that baseline, as the game's pit menu requires.
+
+**Tyres.** A new compound is added beside the car's own, so the originals stay selectable in the pits. It is a copy of the nearest compound with its grip numbers scaled. A tyre known to go off when hot gets its own grip-against-temperature table, and one that wears fast gets its own wear table.
+
+**Weight.** Total mass only. Weight distribution and centre-of-gravity height are left alone.
+
+**Power.** Every torque value in the car's power curve is scaled. The clutch limit is raised with it, so the extra torque does not make it slip.
+
+**Showroom card.** Power, torque, weight and the two curves in `ui_car.json` are brought into line.
+
+## Adding to the catalogue
+
+The catalogue is the JSON in `catalogue\`:
+
+- `coilovers.json`, `tyres.json`, `weight.json`, `power.json`: the parts.
+- `cars\<platform>.json`: what is known about a car: which folder names it goes by, its motion ratios, and which class of real tyre each of its compounds stands for.
+
+Every number that can be doubted carries a `source` (a key into that file's `sources`) and a `confidence`: `high` for a maker's own document, `medium` for a dealer's listing or several owners agreeing, `low` for a single report, `estimate` for this tool's own. A file that breaks this does not load.
+
+To give another car real coilover springs, add its platform file with its motion ratios, then a `fitments` entry under each tier in `coilovers.json`.
+
+## Known limits
+
+- **Not driven yet.** The files are written the way the game's own cars write them, and the numbers are checked by tests, but no build has been loaded in the game.
+- **Motion ratios for the M3 are community figures.** No BMW or vendor document was found. The rear is somewhere between 0.56 and 0.62.
+- **The M3's Street and Clubsport kits share a rear spring**, because both real kits use 120 N/mm there. On the already-stiffened S1 that is softer at the rear than the car as shipped.
+- **Damper forces are estimated.** No maker publishes force curves for these kits on this car. The baseline is the car's own damping; published plots from Öhlins and MCS dampers on other cars sit close to it.
+- **Tyres are fitted in the car's own size.** Choosing a different size, with its effect on gearing and ride height, is not there yet.
+- **`HUB_MASS` is read as one wheel's unsprung mass.** That is how the game's race cars read; if a car means an axle pair by it, ride frequencies show about 5% high.
+- **Camber top mounts are not modelled.** The car keeps the camber range its pit menu already had.
+- **No telemetry in the shop.** To check a build on track, record a lap before and after and compare them with aero-kit's telemetry command.

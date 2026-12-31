@@ -1,0 +1,276 @@
+"""What each part does to a car's data, on the made-up car."""
+import math
+
+import pytest
+
+from acparts import catalogue
+from acparts.car import Car, compounds, facts, ini, num, pit_entry, text
+from acparts.parts import Build, apply, card, default_clicks
+
+from conftest import CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
+
+E92, OTHER = 'bmw_m3_e92_s1', 'some_car'     # a car the catalogue has real springs for, and one it has never heard of
+CAT = catalogue.load()
+
+
+def fit(files, name=E92, **build):
+    return apply(files, Build(**build), CAT, name)
+
+
+def changed(a, b):
+    return sorted(n for n in set(a) | set(b) if a.get(n) != b.get(n))
+
+
+def ratio(axle, key):
+    """A damper setting as a share of critical damping."""
+    return axle.damping[key] / (2 * math.sqrt(axle.rate * axle.sprung))
+
+
+# ---------------------------------------------------------------- the build
+
+def test_an_empty_build_changes_nothing(files):
+    out, report = fit(files)
+    assert out == files and report['parts'] == {} and Build().empty
+
+
+def test_the_car_passed_in_is_left_alone_and_the_same_build_gives_the_same_car(files):
+    was = dict(files)
+    build = dict(coilovers=dict(part='clubsport'), tyres=['yokohama-advan-a052'], weight='gutted', power=10)
+    first, _ = fit(files, **build)
+    assert dict(files) == was
+    assert fit(files, **build)[0] == first
+
+
+def test_a_build_survives_saving(tmp_path):
+    b = Build(coilovers=dict(part='track', ride_height_mm=[-10, -5], clicks=dict(rebound=14)), tyres=['yokohama-advan-neova-ad09'],
+              weight='clubsport', power=7.5, suffix='cs')
+    b.save(tmp_path / 'b.json')
+    assert Build.load(tmp_path / 'b.json') == b
+    with pytest.raises(AssertionError, match='unknown build settings'):
+        Build.from_dict(dict(wheels='big'))
+
+
+# ---------------------------------------------------------------- weight
+
+@pytest.mark.parametrize('level, mass', [('clubsport', 1504), ('gutted', 1392)])
+def test_a_weight_level_takes_a_share_of_the_cars_mass(files, level, mass):
+    out, report = fit(files, weight=level)
+    assert changed(files, out) == ['car.ini']
+    assert facts(out)['mass'] == mass and report['parts']['weight']['change_kg'] == mass - 1600
+    assert b'; total vehicle weight' in out['car.ini'], 'the comment on the line stays'
+
+
+# ---------------------------------------------------------------- power
+
+def test_power_scales_the_whole_torque_curve_and_uprates_the_clutch(files):
+    out, report = fit(files, power=20)
+    assert changed(files, out) == ['drivetrain.ini', 'power.lut']
+    assert facts(out)['torque_nm'] == pytest.approx(340 * 1.2) and facts(out)['power_rpm'] == facts(files)['power_rpm']
+    assert num(ini(text(out, 'drivetrain.ini'))['CLUTCH']['MAX_TORQUE']) == 540 == report['parts']['power']['clutch_nm']
+
+
+def test_a_detuned_car_keeps_its_clutch(files):
+    out, _ = fit(files, power=-10)
+    assert changed(files, out) == ['power.lut'] and facts(out)['torque_nm'] == pytest.approx(306)
+
+
+def test_power_outside_the_catalogues_range_is_refused(files):
+    with pytest.raises(AssertionError, match='outside'):
+        fit(files, power=80)
+
+
+# ---------------------------------------------------------------- tyres
+
+def test_a_tyre_is_added_as_a_new_compound_and_the_car_starts_on_it(files):
+    out, report = fit(files, tyres=['yokohama-advan-neova-ad09', 'yokohama-advan-a052'])
+    t = text(out, 'tyres.ini')
+    assert [c['name'] for c in compounds(t)] == ['Street', 'Semislicks', 'Yokohama Advan Neova AD09', 'Yokohama Advan A052']
+    assert facts(out)['default_compound'] == 2, 'the first tyre of the build'
+    for sec in ('FRONT_2', 'REAR_2', 'THERMAL_FRONT_2', 'THERMAL_REAR_2', 'FRONT_3', 'THERMAL_REAR_3'):
+        assert sec in ini(t)
+    old = text(files, 'tyres.ini')
+    assert t.startswith(old.replace('INDEX=1', 'INDEX=2').rstrip('\r\n')), 'the compounds the car came with are untouched'
+    assert [x['made_from'] for x in report['parts']['tyres']] == ['Semislicks', 'Semislicks']
+    assert report['parts']['tyres'][0]['sizes'] == dict(front='245/40R18', rear='265/40R18')
+
+
+def test_a_tyres_grip_is_its_reference_compound_scaled_by_the_published_gap(files):
+    out, _ = fit(files, tyres=['yokohama-advan-neova-ad09'])
+    new, ref = ini(text(out, 'tyres.ini'))['REAR_2'], ini(text(files, 'tyres.ini'))['REAR_1']
+    for key in ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF'):
+        assert num(new[key]) == pytest.approx(0.98 * num(ref[key]), rel=2e-3), key
+    assert new['WIDTH'] == ref['WIDTH'] and new['LS_EXPY'] == ref['LS_EXPY'], 'everything but grip is the car\'s own'
+
+
+def test_a_car_with_only_a_street_compound_gets_the_tyre_scaled_up_from_that():
+    files = data(tyres=TYRES_HEAD.replace('INDEX=1', 'INDEX=0') + STREET)
+    out, report = fit(files, name=OTHER, tyres=['yokohama-advan-a052'])
+    assert report['parts']['tyres'][0]['made_from'] == 'Street'
+    assert num(ini(text(out, 'tyres.ini'))['FRONT_1']['DY_REF']) == pytest.approx(1.23 / 0.955, rel=2e-3)
+
+
+def test_a_car_whose_compounds_the_catalogue_cannot_place_is_refused():
+    files = data(tyres=TYRES_HEAD + STREET.replace('NAME=Street', 'NAME=Vintage 60s'))
+    with pytest.raises(AssertionError, match='Vintage 60s'):
+        fit(files, name=OTHER, tyres=['yokohama-advan-a052'])
+
+
+def test_a_tyre_that_goes_off_when_hot_and_wears_fast_gets_its_own_tables(files):
+    out, _ = fit(files, tyres=['yokohama-advan-a052'])
+    new = ini(text(out, 'tyres.ini'))
+    assert new['FRONT_2']['WEAR_CURVE'] == 'a52_wear_front.lut' and new['THERMAL_REAR_2']['PERFORMANCE_CURVE'] == 'a52_heat_rear.lut'
+    heat = dict(tuple(map(float, r.split('|'))) for r in text(out, 'a52_heat_front.lut').split())
+    assert heat[95] == 1.0 and heat[115] == pytest.approx(0.964 - 0.034, abs=2e-3) and heat[140] == pytest.approx(0.95 - 0.034)
+    wear = [tuple(map(float, r.split('|'))) for r in text(out, 'a52_wear_rear.lut').split()]
+    assert wear[2] == (pytest.approx(25 / 1.5, abs=1e-3), 80), 'the same wear in fewer kilometres'
+    steady, _ = fit(files, tyres=['yokohama-advan-neova-ad09'])
+    assert changed(files, steady) == ['tyres.ini'], 'a tyre that is steady and wears as the car\'s own needs no tables'
+
+
+def test_a_tyre_not_made_in_the_cars_size_is_fitted_with_a_note():
+    files = data(tyres=(TYRES_HEAD + STREET + SEMIS).replace('WIDTH=0.245', 'WIDTH=0.205'))
+    _, report = fit(files, tyres=['yokohama-advan-a052'])
+    assert report['parts']['tyres'][0]['sizes'] == dict(front=None, rear='265/40R18')
+    assert 'not listed in this car\'s tyre size on front' in report['notes'][0]
+
+
+# ---------------------------------------------------------------- coilovers
+
+def test_on_a_known_car_the_wheel_rates_are_a_real_kits_springs_through_its_motion_ratios(files):
+    out, report = fit(files, coilovers=dict(part='clubsport'))
+    car = Car.read(out)
+    assert car.front.rate == pytest.approx(110e3 * 0.96 ** 2, abs=50) and car.rear.rate == pytest.approx(120e3 * 0.576 ** 2, abs=50)
+    basis = report['parts']['coilovers']['basis']
+    assert basis['kind'] == 'real kit' and 'KW Clubsport' in basis['based_on'] and basis['springs_n_mm'] == dict(front=110, rear=120)
+
+
+def test_on_any_other_car_the_cars_own_rates_are_scaled_to_the_tiers_ride_frequency(files):
+    out, report = fit(files, name=OTHER, coilovers=dict(part='track'))
+    was, car = Car.read(files), Car.read(out)
+    assert (car.front.frequency + car.rear.frequency) / 2 == pytest.approx(2.7, rel=5e-3)
+    assert car.front.rate / car.rear.rate == pytest.approx(was.front.rate / was.rear.rate, rel=5e-3), 'the car keeps its balance'
+    assert report['parts']['coilovers']['basis']['kind'] == 'derived'
+
+
+@pytest.mark.parametrize('name', [E92, OTHER])
+@pytest.mark.parametrize('part', ['street', 'clubsport', 'track'])
+def test_new_springs_leave_the_car_at_its_height_with_its_own_share_of_critical_damping(files, name, part):
+    out, _ = fit(files, name=name, coilovers=dict(part=part), weight='clubsport')
+    was, car = Car.read(files), Car.read(out)
+    for axle in ('front', 'rear'):
+        a, b = was.axle(axle), car.axle(axle)
+        assert b.height == pytest.approx(a.height, abs=1e-4), 'to the tenth of a millimetre the pit menu counts in'
+        for key in a.damping:
+            assert ratio(b, key) == pytest.approx(ratio(a, key), rel=5e-3), key
+
+
+def test_a_kit_with_a_shorter_damper_body_gives_bump_travel_back(files):
+    was = Car.read(files)
+    street, club = (Car.read(fit(files, coilovers=dict(part=p))[0]) for p in ('street', 'clubsport'))
+    assert street.front.bump_left == pytest.approx(was.front.bump_left, abs=2e-4), 'no figure published for this kit'
+    assert club.front.bump_left == pytest.approx(was.front.bump_left + 0.010, abs=2e-4)
+    assert club.rear.bump_left == pytest.approx(was.rear.bump_left + 0.015, abs=2e-4)
+
+
+def test_ride_height_moves_the_car_and_its_distance_to_the_stops(files):
+    was = Car.read(files)
+    car = Car.read(fit(files, coilovers=dict(part='street', ride_height_mm=[-20, -10]))[0])
+    assert car.front.height == pytest.approx(was.front.height - 0.020, abs=1e-4)
+    assert car.rear.bump_left == pytest.approx(was.rear.bump_left - 0.010, abs=2e-4)
+    with pytest.raises(AssertionError, match='ride height'):
+        fit(files, coilovers=dict(part='street', ride_height_mm=[-80, 0]))
+
+
+ADJUSTERS = dict(street=['DAMP_REBOUND'], clubsport=['DAMP_BUMP', 'DAMP_REBOUND'], track=['DAMP_BUMP', 'DAMP_FAST_BUMP', 'DAMP_REBOUND'])
+
+
+@pytest.mark.parametrize('part', ADJUSTERS)
+def test_the_pit_menu_gets_the_adjusters_the_kit_has_and_ride_height(files, part):
+    out, _ = fit(files, coilovers=dict(part=part))
+    setup, sus = text(out, 'setup.ini'), ini(text(out, 'suspensions.ini'))
+    assert setup.startswith(text(files, 'setup.ini').rstrip('\r\n')), 'the menu the car came with is untouched'
+    added = sorted({name[:-3] for name in ini(setup) if name.startswith(('DAMP_', 'ROD_'))})
+    assert added == sorted(ADJUSTERS[part] + ['ROD_LENGTH'])
+    clicks = {a['sets']: (a['clicks'], a['baseline']) for a in CAT.part('coilovers', part)['adjusters']}
+    for key in ADJUSTERS[part]:
+        for wheel, sec in (('LF', 'FRONT'), ('RF', 'FRONT'), ('LR', 'REAR'), ('RR', 'REAR')):
+            lo, hi, step = pit_entry(setup, f'{key}_{wheel}')
+            value = num(sus[sec][key])
+            assert (hi - lo) / step == clicks[key][0], 'as many clicks as the real kit'
+            assert (value - lo) / step == clicks[key][1], 'and the car sits on its baseline click'
+    lo, hi, step = pit_entry(setup, 'ROD_LENGTH_LR')
+    assert (num(sus['REAR']['ROD_LENGTH']) * 1e4 - lo) / step == pytest.approx(30) and (hi - lo) / step == 40
+    assert ini(setup)['ROD_LENGTH_RR']['POS_X'] == '1' and ini(setup)['ROD_LENGTH_RR']['HELP'] == 'HELP_RR_RODLENGTH'
+
+
+def test_a_click_setting_moves_the_damper_the_car_starts_on(files):
+    part = CAT.part('coilovers', 'clubsport')
+    assert default_clicks(part) == dict(rebound=7, compression=5)
+    soft, base, hard = (Car.read(fit(files, coilovers=dict(part='clubsport', clicks=dict(rebound=n)))[0]).front.damping
+                        for n in (0, 7, 16))
+    assert soft['DAMP_REBOUND'] < base['DAMP_REBOUND'] < hard['DAMP_REBOUND']
+    assert soft['DAMP_BUMP'] == base['DAMP_BUMP'], 'one adjuster moves one setting'
+    assert hard['DAMP_REBOUND'] / soft['DAMP_REBOUND'] == pytest.approx(1.5625 / 0.5625, rel=0.02), 'the span the catalogue gives'
+    out, _ = fit(files, coilovers=dict(part='clubsport', clicks=dict(rebound=16)))
+    lo, hi, step = pit_entry(text(out, 'setup.ini'), 'DAMP_REBOUND_LF')
+    assert hi == hard['DAMP_REBOUND'], 'full hard is the top of the menu'
+    with pytest.raises(AssertionError, match='no adjuster'):
+        fit(files, coilovers=dict(part='street', clicks=dict(compression=3)))
+
+
+RACE_MENU = SETUP + """
+[SPRING_RATE_LF]
+TAB=SUSPENSIONS
+NAME=Wheel rate LF
+MIN=40
+MAX=90
+STEP=5
+
+[DAMP_FAST_REBOUND_LF]
+TAB=DAMPERS
+NAME=FST Rebound
+MIN=3400
+MAX=4600
+STEP=100
+
+[PACKER_RANGE_LF]
+TAB=SUSPENSION ADV.
+NAME=Travel range
+MIN=80
+MAX=120
+STEP=1
+"""
+
+
+def test_a_menu_entry_the_car_already_had_moves_with_its_value(files):
+    files = data(setup=RACE_MENU)
+    out, _ = fit(files, coilovers=dict(part='track'))
+    setup, front = text(out, 'setup.ini'), ini(text(out, 'suspensions.ini'))['FRONT']
+    assert ini(setup)['SPRING_RATE_LF']['NAME'] == 'Wheel rate LF' and 'SPRING_RATE_RF' not in ini(setup)
+    for key, unit, below, above in (('SPRING_RATE', 1000, 4, 6), ('DAMP_FAST_REBOUND', 1, 6, 6), ('PACKER_RANGE', 1e-3, 20, 20)):
+        lo, hi, step = pit_entry(setup, f'{key}_LF')
+        on = (num(front[key]) / unit - lo) / step
+        assert on == pytest.approx(below, abs=1e-6) and (hi - lo) / step == below + above, f'{key} sits on a step, with as many either side as before'
+
+
+def test_a_car_with_no_pit_menu_still_gets_the_kit_with_a_note():
+    out, report = fit(data(setup=None), coilovers=dict(part='clubsport'))
+    assert 'setup.ini' not in out and 'no pit menu' in report['notes'][0]
+    assert Car.read(out).front.rate == pytest.approx(110e3 * 0.96 ** 2, abs=50)
+
+
+def test_fitting_a_softer_kit_than_the_car_has_is_said():
+    stiff = data()
+    stiff['suspensions.ini'] = stiff['suspensions.ini'].replace(b'SPRING_RATE=60000', b'SPRING_RATE=160000').replace(b'SPRING_RATE=45000', b'SPRING_RATE=120000')
+    _, report = fit(stiff, name=OTHER, coilovers=dict(part='street'))
+    assert any('already stiffer' in n for n in report['notes'])
+
+
+# ---------------------------------------------------------------- the showroom card
+
+def test_the_showroom_card_follows_the_build(files):
+    _, report = fit(files, weight='clubsport', power=10)
+    t = card(CARD, report['before'], report['after'])
+    assert '"bhp": "440bhp"' in t and '"torque": "440Nm"' in t and '"weight": "1429kg"' in t and '"pwratio": "3.25kg/hp"' in t
+    assert '["4000","440"]' in t and '["8000","440"]' in t and '"brand": "Nobody"' in t
+    assert card(CARD, report['before'], report['before']) == CARD

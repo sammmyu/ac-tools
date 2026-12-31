@@ -1,0 +1,20 @@
+[project]
+name = "acparts"
+version = "0.1.0"
+description = "Fit catalogue parts to an Assetto Corsa car: coilovers, tyres, a weight level and a power change"
+requires-python = ">=3.12"
+# acrhd (../rhd-converter) provides the car data reader and the backup shared by every tool that changes a car in place
+dependencies = ["acrhd", "Pillow", "PySide6-Essentials"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["acparts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

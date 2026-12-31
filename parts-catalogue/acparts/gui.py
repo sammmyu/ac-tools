@@ -1,0 +1,529 @@
+"""The shop: choose parts for a car from the catalogue, see what they do to it, then build the car or change it in place.
+
+Left to right: the car's slots, the parts that go in the chosen slot, and the chosen part's real-world numbers with
+where each was published. Underneath, the car before and after. Everything shown is worked out from the car's
+original files each time a choice changes; nothing is written until one of the buttons is pressed."""
+import html
+import sys
+import traceback
+from pathlib import Path
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from acrhd.paths import ac_root
+
+from . import build as B
+from . import catalogue
+from .car import Car, compounds, text
+from .catalogue import CATEGORIES
+from .parts import HEIGHT_RANGE, Build, apply, default_clicks, reference, size_made, wheel_rates
+
+LOAD, SAVE = 'Load build…', 'Save build…'
+BUILD, INSTALL = 'Preview build', 'Install as new car'
+APPLY, REMOVE = 'Modify this car', 'Undo modification'
+# heading, then (button, what it does) pairs: the three things that can be done with a build
+ACTIONS = (
+    ('Build settings file', ((LOAD, 'Set the choices from a file saved earlier'),
+                             (SAVE, 'Save the choices to a file, to use again or on another car'))),
+    ('New car — the original is left alone',
+     ((BUILD, 'Make the new car in this tool\'s build folder only, to look at before it goes in the game'),
+      (INSTALL, 'Make the new car and put it in the game, nested under this one'))),
+    ('This car — its own files are changed',
+     ((APPLY, 'Put the parts on the car that is open; its original files are kept so it can be undone'),
+      (REMOVE, 'Take the parts off this car again'))),
+)
+# how far a number can be trusted, as the shop words it, and the colour it is shown in
+TRUST = {'high': ('maker\'s document', '#2e9e5b'), 'medium': ('dealer or several owners', '#c08a1e'),
+         'low': ('single report', '#c4622d'), 'estimate': ('estimate', '#8a8f98')}
+NOTHING = '—'
+HP = 0.7457     # kW in a horsepower
+
+
+def esc(s):
+    return html.escape(str(s))
+
+
+def trust(word):
+    label, colour = TRUST[word]
+    return f'<span style="color:{colour}">■ {label}</span>'
+
+
+def table(rows):
+    """Rows of (what, value, where it comes from) as an HTML table."""
+    cells = ''.join(f'<tr><td style="padding:3px 14px 3px 0"><b>{a}</b></td><td style="padding:3px 14px 3px 0">{b}</td>'
+                    f'<td style="padding:3px 0">{c}</td></tr>' for a, b, c in rows)
+    return f'<table cellspacing="0">{cells}</table>'
+
+
+class Window(QtWidgets.QMainWindow):
+    def __init__(self, build, build_dir):
+        super().__init__()
+        self.setWindowTitle('Parts catalogue')
+        self.cat, self.build, self.build_dir = catalogue.load(), build, Path(build_dir)
+        self.car = self.files = self.profile = self.report = self.error = None
+        self.loading, self.buttons = False, {}
+
+        self.car_label = QtWidgets.QLineEdit('no car open', readOnly=True, frame=False)
+        self.platform = QtWidgets.QLabel(wordWrap=True)
+        top = QtWidgets.QHBoxLayout()
+        top.addWidget(self.button('Open car…', self.pick_car))
+        top.addWidget(self.car_label, 1)
+
+        self.slots = QtWidgets.QListWidget(spacing=2)
+        self.slots.currentRowChanged.connect(lambda _: self.show_category())
+        self.cards = QtWidgets.QListWidget(spacing=2, wordWrap=True)
+        self.cards.currentRowChanged.connect(self.card_picked)
+        self.cards.itemChanged.connect(self.card_ticked)
+        self.power = QtWidgets.QSlider(QtCore.Qt.Horizontal)
+        lo, hi = self.cat.power['range_percent']
+        self.power.setRange(lo, hi)
+        self.power.setTickPosition(QtWidgets.QSlider.TicksBelow)
+        self.power.setTickInterval(10)
+        self.power.valueChanged.connect(self.power_moved)
+        self.power_label = QtWidgets.QLabel(wordWrap=True)
+        power = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(power)
+        lay.addWidget(self.power_label)
+        lay.addWidget(self.power)
+        lay.addStretch(1)
+        self.middle = QtWidgets.QStackedWidget()
+        self.middle.addWidget(self.cards)
+        self.middle.addWidget(power)
+
+        self.detail = QtWidgets.QTextBrowser(openExternalLinks=True)
+        self.settings = QtWidgets.QGroupBox('Set up')
+        self.form = QtWidgets.QFormLayout(self.settings)
+        right = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(right)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.detail, 1)
+        lay.addWidget(self.settings)
+
+        shop = QtWidgets.QSplitter()
+        for w, stretch in ((self.slots, 2), (self.middle, 3), (right, 5)):
+            shop.addWidget(w)
+            shop.setStretchFactor(shop.count() - 1, stretch)
+
+        self.compare = QtWidgets.QTextBrowser()
+        self.log = QtWidgets.QPlainTextEdit(readOnly=True, maximumBlockCount=500)
+        actions = QtWidgets.QWidget()
+        col = QtWidgets.QVBoxLayout(actions)
+        col.setContentsMargins(0, 0, 0, 0)
+        name = QtWidgets.QHBoxLayout()
+        name.addWidget(QtWidgets.QLabel('A new car is named <car>_'))
+        self.suffix = QtWidgets.QLineEdit(build.suffix, maxLength=12)
+        self.suffix.setValidator(QtGui.QRegularExpressionValidator(QtCore.QRegularExpression('[a-z0-9]+')))
+        self.suffix.textChanged.connect(self.suffix_changed)
+        name.addWidget(self.suffix)
+        col.addLayout(name)
+        for head, pairs in ACTIONS:
+            col.addWidget(QtWidgets.QLabel(f'<b>{esc(head)}</b>'))
+            row = QtWidgets.QHBoxLayout()
+            for label, tip in pairs:
+                row.addWidget(self.button(label, getattr(self, {LOAD: 'load', SAVE: 'save', BUILD: 'preview', INSTALL: 'install',
+                                                                 APPLY: 'modify', REMOVE: 'undo'}[label]), tip))
+            col.addLayout(row)
+        col.addWidget(self.log, 1)
+        below = QtWidgets.QSplitter()
+        below.addWidget(self.compare)
+        below.addWidget(actions)
+        below.setStretchFactor(0, 3)
+        below.setStretchFactor(1, 2)
+
+        whole = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        whole.addWidget(shop)
+        whole.addWidget(below)
+        whole.setStretchFactor(0, 3)
+        whole.setStretchFactor(1, 2)
+        body = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(body)
+        lay.addLayout(top)
+        lay.addWidget(self.platform)
+        lay.addWidget(whole, 1)
+        self.setCentralWidget(body)
+        self.resize(1320, 860)
+        whole.setEnabled(False)
+        self.whole = whole
+
+    def button(self, label, slot, tip=''):
+        b = QtWidgets.QPushButton(label, toolTip=tip)
+        b.clicked.connect(lambda: self.guarded(slot))
+        self.buttons[label] = b
+        return b
+
+    def say(self, line):
+        self.log.appendPlainText(str(line))
+
+    def guarded(self, slot):
+        """Run a button's action; what goes wrong is said in a box and the window carries on."""
+        QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+        try:
+            slot()
+        except Exception as e:      # an AssertionError is the tool refusing; anything else is a fault in it
+            if not isinstance(e, AssertionError):
+                self.say(traceback.format_exc())
+            QtWidgets.QApplication.restoreOverrideCursor()
+            QtWidgets.QMessageBox.warning(self, self.windowTitle(), str(e) or type(e).__name__)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    # ---------------------------------------------------------------- the car
+
+    def pick_car(self):
+        start = self.car.parent if self.car else ac_root() / 'content' / 'cars'
+        path = QtWidgets.QFileDialog.getExistingDirectory(self, 'Open a car folder', str(start))
+        if path:
+            self.open_car(path)
+
+    def open_car(self, path):
+        car = Path(path)
+        files = B.load_source(car)
+        Car.read(files)             # a folder that is not a car this tool can work on is refused here
+        self.car, self.files, self.profile = car, files, self.cat.profile(car.name)
+        fitted = B.applied_build(car)
+        if fitted:
+            self.build = fitted
+            self.say(f'{car.name} carries parts fitted here earlier: the shop shows that build')
+        self.car_label.setText(str(car))
+        self.platform.setText(f'The catalogue knows this car as the {esc(self.profile["name"])}: coilovers use a real kit\'s springs.'
+                              if self.profile else 'The catalogue has no fitment for this car: coilovers are derived from '
+                              'the car\'s own corner weights, and tyres from what its compounds are called.')
+        self.whole.setEnabled(True)
+        self.suffix.setText(self.build.suffix)
+        self.refresh()
+        self.slots.setCurrentRow(max(0, self.slots.currentRow()))
+        self.show_category()
+
+    @property
+    def category(self):
+        return CATEGORIES[max(0, self.slots.currentRow())]
+
+    def refresh(self):
+        """Work the build out again from the car's original files and redraw everything that shows it."""
+        try:
+            _, self.report = apply(self.files, self.build, self.cat, self.car.name)
+            self.error = None
+        except AssertionError as e:
+            self.report, self.error = None, str(e)
+        self.draw_slots()
+        self.draw_compare()
+        for label in (BUILD, INSTALL):
+            self.buttons[label].setEnabled(self.error is None and not self.build.empty)
+        self.buttons[APPLY].setEnabled(self.error is None)
+        self.buttons[REMOVE].setEnabled(B.applied_build(self.car) is not None)
+
+    def chosen(self, category):
+        """What the slot holds, in a few words."""
+        b = self.build
+        if category == 'coilovers':
+            return self.cat.part('coilovers', b.coilovers['part'])['name'] if b.coilovers else 'As the car came'
+        if category == 'tyres':
+            return ', '.join(self.cat.part('tyres', t)['name'] for t in b.tyres) or 'As the car came'
+        if category == 'weight':
+            return self.cat.part('weight', b.weight)['name']
+        return f'{b.power:+g}%' if b.power else 'As the car came'
+
+    def draw_slots(self):
+        self.loading = True
+        row = max(0, self.slots.currentRow())
+        self.slots.clear()
+        for c in CATEGORIES:
+            self.slots.addItem(f'{getattr(self.cat, c)["title"]}\n    {self.chosen(c)}')
+        self.slots.setCurrentRow(row)
+        self.loading = False
+
+    # ---------------------------------------------------------------- the parts of a slot
+
+    def show_category(self):
+        if self.loading or not self.car:
+            return
+        c, doc = self.category, getattr(self.cat, self.category)
+        self.loading = True
+        self.cards.clear()
+        self.middle.setCurrentIndex(1 if c == 'power' else 0)
+        if c == 'power':
+            self.power.setValue(round(self.build.power))
+        else:
+            parts = ([None] if c == 'coilovers' else []) + doc['parts']
+            for p in parts:
+                item = QtWidgets.QListWidgetItem('As the car came\n    its own springs and dampers' if p is None
+                                                 else f'{p["name"]}\n    {p["summary"]}')
+                item.setData(QtCore.Qt.UserRole, p and p['id'])
+                if c == 'tyres':
+                    item.setFlags(item.flags() | QtCore.Qt.ItemIsUserCheckable)
+                    item.setCheckState(QtCore.Qt.Checked if p['id'] in self.build.tyres else QtCore.Qt.Unchecked)
+                self.cards.addItem(item)
+            now = {'coilovers': self.build.coilovers and self.build.coilovers['part'], 'weight': self.build.weight,
+                   'tyres': (self.build.tyres or [doc['parts'][0]['id']])[0]}[c]
+            self.cards.setCurrentRow(next(i for i in range(self.cards.count()) if self.cards.item(i).data(QtCore.Qt.UserRole) == now))
+        self.loading = False
+        self.draw_detail()
+
+    def card_picked(self, row):
+        """A card clicked. In a slot that holds one part, that fits it; tyres are fitted by their tick boxes."""
+        if self.loading or row < 0:
+            return
+        part = self.cards.item(row).data(QtCore.Qt.UserRole)
+        if self.category == 'coilovers':
+            self.build.coilovers = dict(part=part) if part else None
+        elif self.category == 'weight':
+            self.build.weight = part
+        self.refresh()
+        self.draw_detail()
+
+    def card_ticked(self, item):
+        if self.loading or self.category != 'tyres':
+            return
+        part, on = item.data(QtCore.Qt.UserRole), item.checkState() == QtCore.Qt.Checked
+        tyres = [t for t in self.build.tyres if t != part] + ([part] if on else [])
+        self.build.tyres = tyres
+        self.cards.setCurrentItem(item)
+        self.refresh()
+        self.draw_detail()
+
+    def power_moved(self, value):
+        if self.loading:
+            return
+        self.build.power = float(value)
+        self.refresh()
+        self.draw_detail()
+
+    def suffix_changed(self, s):
+        self.build.suffix = s or 'tuned'
+
+    # ---------------------------------------------------------------- the chosen part's numbers
+
+    def source(self, doc, fact):
+        s = self.cat.source(doc, fact.get('source'))
+        where = f'<a href="{esc(s["url"])}">{esc(s["title"])}</a>' if s.get('url') else esc(s['title'])
+        return f'{where}<br>{trust(fact["confidence"])}'
+
+    def draw_detail(self):
+        c, doc = self.category, getattr(self.cat, self.category)
+        row = self.cards.currentRow()
+        part_id = self.cards.item(row).data(QtCore.Qt.UserRole) if c != 'power' and row >= 0 else None
+        part = self.cat.part(c, part_id) if part_id else None
+        head, rows, note = getattr(self, f'{c}_detail')(doc, part)
+        self.detail.setHtml(f'<h3>{esc(head)}</h3><p>{esc(doc["about"])}</p>{table(rows)}' + ''.join(f'<p>{esc(n)}</p>' for n in note))
+        self.draw_settings(part if c == 'coilovers' else None)
+
+    def coilovers_detail(self, doc, part):
+        if part is None:
+            return 'As the car came', [], ['The car keeps its own springs, dampers and ride height.']
+        rates, basis, fit = wheel_rates(part, self.cat, self.profile, Car.read(self.files))
+        both = lambda d, unit='': f'{d["front"]:g} front, {d["rear"]:g} rear{unit}'
+        if basis['kind'] == 'real kit':
+            rows = [('Springs', f'{both(basis["springs_n_mm"], " N/mm")}<br>as the {esc(basis["based_on"])}', self.source(doc, fit['springs_n_mm'])),
+                    ('Motion ratios', both(basis['motion_ratio']), self.source(self.profile, self.profile['motion_ratio'])),
+                    ('Wheel rates', f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm', 'spring rate × ratio²')]
+            if 'lowering_mm' in fit:
+                low = fit['lowering_mm']
+                rows.append(('The real kit lowers by', f'{low["front"][0]}–{low["front"][1]} mm front, {low["rear"][0]}–{low["rear"][1]} mm rear',
+                             self.source(doc, low)))
+            if 'bump_travel_mm' in fit:
+                rows.append(('Extra bump travel', both(fit['bump_travel_mm'], ' mm'), self.source(doc, fit['bump_travel_mm'])))
+        else:
+            rows = [('Ride frequency', f'{basis["frequency_hz"]:g} Hz, averaged over both axles', self.source(doc, part['frequency_hz'])),
+                    ('Wheel rates', f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm',
+                     f'the car\'s own, × {basis["scale"]:.2f}<br>{trust("estimate")}')]
+        rows += [(esc(a['label']), f'{a["clicks"]} clicks in the pit menu', self.source(doc, a)) for a in part['adjusters']]
+        rows.append(('Click range', 'low-speed ×{} to ×{}, high-speed ×{} to ×{} of the baseline'.format(*doc['click_span']['slow'], *doc['click_span']['fast']),
+                     self.source(doc, doc['click_span'])))
+        return part['name'], rows, ['Damping keeps the share of critical damping the car came with, on the new springs. '
+                                    f'A real kit of this kind has camber top mounts: {part["camber_mounts"]}. '
+                                    'They are not modelled; the car keeps the camber range it has.']
+
+    def tyres_detail(self, doc, part):
+        cars = compounds(text(self.files, 'tyres.ini'))
+        g = part['grip']
+        rows = [('Treadwear', f'{part["treadwear"]["value"]:g}', self.source(doc, part['treadwear'])),
+                ('Tread depth', f'{part["tread_mm"]["value"]:g} mm', self.source(doc, part['tread_mm'])),
+                ('Grip', f'{g["scale"]:.2f} × a {esc(doc["classes"][g["class"]]["name"])}<br>range {g["range"][0]:.2f}–{g["range"][1]:.2f}<br>'
+                         f'{esc(g.get("note", ""))}', self.source(doc, g)),
+                ('When hot', f'loses {100 * part["heat_fade"]["value"]:.1f}% of its grip above its window<br>{esc(part["heat_fade"].get("note", ""))}',
+                 self.source(doc, part['heat_fade'])),
+                ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s<br>{esc(part["wear_rate"].get("note", ""))}',
+                 self.source(doc, part['wear_rate']))]
+        try:
+            ref, factor = reference(part, cars, self.cat, self.profile)
+            made = [size_made(part, ref['width'][a], ref['radius'][a]) or 'not listed' for a in ('front', 'rear')]
+            rows += [('On this car', f'the car\'s {esc(ref["name"])} compound with {100 * (factor - 1):+.1f}% grip', 'worked out from the classes'),
+                     ('Made in the car\'s size', f'{made[0]} front, {made[1]} rear', self.source(doc, part['sizes']))]
+            note = []
+        except AssertionError as e:
+            note = [str(e)]
+        return part['name'], rows, note + ['Tick a tyre to fit it. The car starts on the first one ticked, and the tyres it came '
+                                           'with stay selectable in the pits.']
+
+    def weight_detail(self, doc, part):
+        pct, mass = part['percent']['value'], Car.read(self.files).mass
+        rows = [('Change', f'{pct:+g}% of the car\'s mass', self.source(doc, part['percent'])),
+                ('On this car', f'{mass:.0f} → {round(mass * (1 + pct / 100))} kg with driver', '')]
+        return part['name'], rows, [part['summary'] + '.']
+
+    def power_detail(self, doc, part):
+        rows = [(f'{g["percent"]:+g}%', esc(g['label']), trust(doc['confidence'])) for g in doc['guide']]
+        b = self.report and (self.report['before']['power_kw'] / HP, self.report['after']['power_kw'] / HP)
+        self.power_label.setText(f'<h3>{self.build.power:+g}%</h3>' + (f'{b[0]:.0f} → {b[1]:.0f} hp at the wheels' if b else ''))
+        return 'Power', rows, ['A rough guide to what each figure stands for, not researched.']
+
+    def draw_settings(self, part):
+        """The fitted coilovers' ride height and clicks. These rows only exist for the kit that is on the car."""
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        on = bool(part and self.build.coilovers and self.build.coilovers['part'] == part['id'])
+        self.settings.setVisible(on)
+        if not on:
+            return
+        c = self.build.coilovers
+        heights, clicks = list(c.get('ride_height_mm') or [0, 0]), {**default_clicks(part), **(c.get('clicks') or {})}
+
+        def spin(value, lo, hi, suffix, changed):
+            s = QtWidgets.QSpinBox(minimum=lo, maximum=hi, value=int(value), suffix=suffix)
+            s.valueChanged.connect(changed)
+            return s
+
+        def height(i):
+            def changed(v):
+                heights[i] = v
+                c['ride_height_mm'] = heights
+                self.refresh()
+            return changed
+
+        def click(name):
+            def changed(v):
+                clicks[name] = v
+                c['clicks'] = clicks
+                self.refresh()
+            return changed
+
+        for i, axle in enumerate(('front', 'rear')):
+            self.form.addRow(f'Ride height, {axle}', spin(heights[i], *HEIGHT_RANGE, ' mm from where it sits', height(i)))
+        for a in part['adjusters']:
+            self.form.addRow(f'{a["label"]}, of {a["clicks"]}', spin(clicks[a['id']], 0, a['clicks'], ' clicks from full soft', click(a['id'])))
+
+    # ---------------------------------------------------------------- before and after
+
+    def draw_compare(self):
+        if self.error:
+            return self.compare.setHtml(f'<p style="color:#c4622d"><b>This build cannot be made:</b> {esc(self.error)}</p>')
+        a, b = self.report['before'], self.report['after']
+
+        def row(label, x, y, unit, places=0):
+            moved = abs(y - x) >= 0.5 * 10 ** -places
+            change = f'<span style="color:#2e7bd6">{y - x:+.{places}f}</span>' if moved else ''
+            return (label, f'{x:.{places}f}', f'{y:.{places}f} {unit}', change)
+
+        rows = [row('Mass with driver', a['mass'], b['mass'], 'kg'),
+                row('Power at the wheels', a['power_kw'] / HP, b['power_kw'] / HP, 'hp'),
+                row('Weight to power', a['mass'] * HP / a['power_kw'], b['mass'] * HP / b['power_kw'], 'kg/hp', 2)]
+        for axle in ('front', 'rear'):
+            x, y, name = a[axle], b[axle], axle.capitalize()
+            rows += [row(f'{name} wheel rate', x['rate'] / 1000, y['rate'] / 1000, 'N/mm', 1),
+                     row(f'{name} ride frequency', x['frequency'], y['frequency'], 'Hz', 2),
+                     row(f'{name} ride height', x['height_mm'], y['height_mm'], 'mm against design'),
+                     row(f'{name} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm at rest')]
+        cells = ''.join('<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0">{c}</td>' for c in r) + '</tr>' for r in rows)
+        head = '<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0"><b>{h}</b></td>' for h in ('', 'Before', 'After', 'Change')) + '</tr>'
+        tyres = ', '.join(esc(n) + (' (fitted)' if i == b['default_compound'] else '') for i, n in enumerate(b['compounds']))
+        did = B.describe(self.report) if self.report['parts'] else 'Nothing is chosen yet: the car is as it came.'
+        self.compare.setHtml(f'<table cellspacing="0">{head}{cells}</table><p><b>Tyres:</b> {tyres}</p>'
+                             f'<p style="white-space:pre-wrap">{esc(did)}</p>'
+                             '<p style="color:#8a8f98">Worked out from the car\'s files, not measured. To check a build on '
+                             'track, record a lap before and after and compare them with aero-kit\'s telemetry command.</p>')
+
+    # ---------------------------------------------------------------- the buttons
+
+    def load(self):
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, LOAD, '', 'Build settings (*.json)')
+        if path:
+            self.build = Build.load(path)
+            self.suffix.setText(self.build.suffix)
+            self.refresh()
+            self.show_category()
+
+    def save(self):
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, SAVE, 'parts_build.json', 'Build settings (*.json)')
+        if path:
+            self.build.save(path)
+            self.say(f'saved {path}')
+
+    def preview(self):
+        dst, report = B.build(self.car, self.build, self.build_dir, say=self.say)
+        self.say(f'built {dst}')
+        return dst
+
+    def install(self):
+        new = self.car.parent / B.output_name(self.car, self.build)
+        ask = f'Make {new.name} and put it in the game next to {self.car.name}?' + (' The one already there is replaced.' if new.exists() else '')
+        if QtWidgets.QMessageBox.question(self, INSTALL, ask) != QtWidgets.QMessageBox.Yes:
+            return
+        self.say(f'installed {B.install(self.preview(), self.car.parent)}')
+
+    def modify(self):
+        ask = (f'Change {self.car.name} itself? Its original files are kept inside the car folder, so this can be undone, '
+               'and anything another of these tools did to the car is made again on top.')
+        if QtWidgets.QMessageBox.question(self, APPLY, ask) != QtWidgets.QMessageBox.Yes:
+            return
+        _, report = B.apply_in_place(self.car, self.build, say=self.say)
+        self.say(f'{self.car.name} now carries: ' + (', '.join(report['parts']) or 'no parts'))
+        self.refresh()
+
+    def undo(self):
+        if QtWidgets.QMessageBox.question(self, REMOVE, f'Take the parts off {self.car.name}?') != QtWidgets.QMessageBox.Yes:
+            return
+        self.say('parts removed' if B.revert(self.car) else 'this car had no parts fitted')
+        self.refresh()
+
+
+def selftest(win, app, out):
+    """Drive the window by itself: pick a part in every slot, check the car it shows, build it, and save pictures."""
+    def go():
+        try:
+            def pick(category, part=None):
+                win.slots.setCurrentRow(CATEGORIES.index(category))
+                for i in range(win.cards.count()):
+                    if part and win.cards.item(i).data(QtCore.Qt.UserRole) == part:
+                        if category == 'tyres':
+                            win.cards.item(i).setCheckState(QtCore.Qt.Checked)
+                        else:
+                            win.cards.setCurrentRow(i)
+                app.processEvents()
+                win.grab().save(str(out / f'{category}.png'))
+
+            out.mkdir(parents=True, exist_ok=True)
+            assert win.report and not win.report['parts'], 'a car opens with nothing fitted'
+            pick('coilovers', 'clubsport')
+            win.form.itemAt(0, QtWidgets.QFormLayout.FieldRole).widget().setValue(-10)
+            pick('coilovers')
+            pick('tyres', 'yokohama-advan-a052')
+            pick('weight', 'gutted')
+            pick('power')
+            win.power.setValue(10)
+            pick('power')
+            b, r = win.build, win.report
+            assert (b.coilovers['part'], b.coilovers['ride_height_mm'], b.tyres, b.weight, b.power) == \
+                ('clubsport', [-10, 0], ['yokohama-advan-a052'], 'gutted', 10.0), b
+            assert set(r['parts']) == {'coilovers', 'tyres', 'weight', 'power'} and win.error is None
+            assert r['after']['front']['height_mm'] == r['before']['front']['height_mm'] - 10 or \
+                abs(r['after']['front']['height_mm'] - r['before']['front']['height_mm'] + 10) < 0.1
+            dst = win.preview()
+            assert (dst / 'parts_build.json').is_file()
+            print('selftest ok:', dst)
+            app.exit(0)
+        except Exception:
+            traceback.print_exc()
+            app.exit(1)
+    QtCore.QTimer.singleShot(200, go)
+
+
+def run(car, build, build_dir, selftest_out=None):
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv[:1])
+    win = Window(build, build_dir)
+    win.show()
+    if car:
+        win.guarded(lambda: win.open_car(car))
+    else:
+        QtCore.QTimer.singleShot(0, win.pick_car)
+    if selftest_out:
+        selftest(win, app, Path(selftest_out))
+    return app.exec()
