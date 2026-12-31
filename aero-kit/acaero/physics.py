@@ -263,7 +263,8 @@ def kit_wings(car, kit, anchors):
             lo, hi = SPLITTER_TRIM
             out.append(WingDef(angle=float(min(max(kit.splitter.trim, lo), hi)), cl=cl + (SPLITTER_MID, 0), cd=cd + (SPLITTER_MID, 0),
                                gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w,
-                               setup=dict(NAME='Front splitter', MIN=lo, MAX=hi, STEP=1, HELP='HELP_FRONT_SPLITTER')))
+                               # CLICKS: the pits show it as a position counted from MIN, not as an angle in degrees
+                               setup=dict(NAME='Front splitter', MIN=lo, MAX=hi, STEP=1, HELP='HELP_FRONT_SPLITTER', CLICKS=2)))
         elif kind == 'floor':
             out.append(_floor_wing(car, a, w))
         else:
@@ -424,7 +425,7 @@ ZONE_RIGHT_CD=0
                 col, row = _num(place[0], 0.5), _num(place[1])
             setup = _append(setup, f"""
 [WING_{n}]
-SHOW_CLICKS=0
+SHOW_CLICKS={s.get('CLICKS', 0)}
 TAB=AERO
 NAME={name}
 MIN={s['MIN']}

@@ -310,6 +310,8 @@ def test_splitter_setting_is_in_the_pits(files, car):
     n = max(w.index for w in car.wings) + 2
     entry = out['setup.ini'].decode('latin-1').split(f'[WING_{n}]')[1]
     assert all(x in entry for x in ('TAB=AERO', 'NAME=Front splitter', 'MIN=0', 'MAX=4', 'STEP=1', 'HELP=HELP_FRONT_SPLITTER'))
+    wing = out['setup.ini'].decode('latin-1').split(f'[WING_{n - 1}]')[1].split('[WING_')[0]
+    assert 'SHOW_CLICKS=2' in entry and 'SHOW_CLICKS=0' in wing, 'the splitter shows a position, the wing its angle in degrees'
     section = out['aero.ini'].decode('latin-1').split(f'[WING_{n}]')[1].split('[WING_')[0]
     assert 'NAME=SPLITTER' in section and 'ANGLE=3' in section, 'the pits start from the angle in aero.ini'
     again = physics.CarAero.from_data(out)
