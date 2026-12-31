@@ -34,7 +34,7 @@ def test_a_new_car_is_built_beside_the_source_and_the_source_is_not_touched(car,
     saved = json.loads((tmp_path / 'build' / 'bmw_m3_e92_s1_tuned.report.json').read_text())
     assert saved['parts']['coilovers']['basis']['kind'] == 'real kit' and saved['output'] == dst.name
     assert 'Clubsport coilovers' in B.describe(report) and 'front wheel rate' in B.summary(report)
-    assert 'rear: 7 to 9.45 N/mm on hole 2 of 2, as the 034Motorsport' in B.describe(report) and 'roll stiffness at the front' in B.summary(report)
+    assert 'rear: 7 to 9.45 N/mm on hole 2 of 2' in B.describe(report) and 'roll stiffness at the front' in B.summary(report)
 
 
 def test_a_folder_this_tool_did_not_make_is_never_replaced(car, tmp_path):

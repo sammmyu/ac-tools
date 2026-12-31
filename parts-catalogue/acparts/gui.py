@@ -1,8 +1,9 @@
 """The shop: choose parts for a car from the catalogue, see what they do to it, then build the car or change it in place.
 
-Left to right: the car's slots, the parts that go in the chosen slot, and the chosen part's real-world numbers with
-how far each can be trusted. Underneath, the car before and after. Everything shown is worked out from the car's
-original files each time a choice changes; nothing is written until one of the buttons is pressed."""
+Left to right: the car's slots, the parts that go in the chosen slot, and the chosen part's numbers. Where a number
+was published, and how far to trust it, stays in the catalogue files. Underneath, the car before and after.
+Everything shown is worked out from the car's original files each time a choice changes; nothing is written until
+one of the buttons is pressed."""
 import html
 import sys
 import traceback
@@ -31,9 +32,6 @@ ACTIONS = (
      ((APPLY, 'Put the parts on the car that is open; its original files are kept so it can be undone'),
       (REMOVE, 'Take the parts off this car again'))),
 )
-# how far a number can be trusted, as the shop words it, and the colour it is shown in
-TRUST = {'high': ('maker\'s document', '#2e9e5b'), 'medium': ('dealer or several owners', '#c08a1e'),
-         'low': ('single report', '#c4622d'), 'estimate': ('estimate', '#8a8f98')}
 NOTHING = '—'
 HP = 0.7457     # kW in a horsepower
 
@@ -42,15 +40,9 @@ def esc(s):
     return html.escape(str(s))
 
 
-def trust(word):
-    label, colour = TRUST[word]
-    return f'<span style="color:{colour}">■ {label}</span>'
-
-
 def table(rows):
-    """Rows of (what, value, where it comes from) as an HTML table."""
-    cells = ''.join(f'<tr><td style="padding:3px 14px 3px 0"><b>{a}</b></td><td style="padding:3px 14px 3px 0">{b}</td>'
-                    f'<td style="padding:3px 0">{c}</td></tr>' for a, b, c in rows)
+    """Rows of (what, value) as an HTML table."""
+    cells = ''.join(f'<tr><td style="padding:3px 14px 3px 0"><b>{a}</b></td><td style="padding:3px 0">{b}</td></tr>' for a, b in rows)
     return f'<table cellspacing="0">{cells}</table>'
 
 
@@ -297,10 +289,6 @@ class Window(QtWidgets.QMainWindow):
 
     # ---------------------------------------------------------------- the chosen part's numbers
 
-    def badge(self, doc, fact):
-        """How far a number can be trusted. Where it was published stays in the catalogue files."""
-        return trust(fact['confidence'])
-
     def draw_detail(self):
         c, doc = self.category, getattr(self.cat, self.category)
         row = self.cards.currentRow()
@@ -315,25 +303,23 @@ class Window(QtWidgets.QMainWindow):
             return 'As the car came', [], ['The car keeps its own springs, dampers and ride height.']
         rates, basis, fit = wheel_rates(part, self.cat, self.profile, Car.read(self.files))
         both = lambda d, unit='': f'{d["front"]:g} front, {d["rear"]:g} rear{unit}'
+        wheel = f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm'
         if basis['kind'] == 'real kit':
-            rows = [('Springs', f'{both(basis["springs_n_mm"], " N/mm")}<br>as the {esc(basis["based_on"])}', self.badge(doc, fit['springs_n_mm'])),
-                    ('Motion ratios', both(basis['motion_ratio']), self.badge(self.profile, self.profile['motion_ratio'])),
-                    ('Wheel rates', f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm', 'spring rate × ratio²')]
+            rows = [('Springs', both(basis['springs_n_mm'], ' N/mm')),
+                    ('Motion ratios', both(basis['motion_ratio'])),
+                    ('Wheel rates', f'{wheel}<br>spring rate × ratio²')]
             if 'lowering_mm' in fit:
                 low = fit['lowering_mm']
-                rows.append(('The real kit lowers by', f'{low["front"][0]}–{low["front"][1]} mm front, {low["rear"][0]}–{low["rear"][1]} mm rear',
-                             self.badge(doc, low)))
+                rows.append(('Lowering range', f'{low["front"][0]}–{low["front"][1]} mm front, {low["rear"][0]}–{low["rear"][1]} mm rear'))
             if 'bump_travel_mm' in fit:
-                rows.append(('Extra bump travel', both(fit['bump_travel_mm'], ' mm'), self.badge(doc, fit['bump_travel_mm'])))
+                rows.append(('Extra bump travel', both(fit['bump_travel_mm'], ' mm')))
         else:
-            rows = [('Ride frequency', f'{basis["frequency_hz"]:g} Hz, averaged over both axles', self.badge(doc, part['frequency_hz'])),
-                    ('Wheel rates', f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm',
-                     f'the car\'s own, × {basis["scale"]:.2f}<br>{trust("estimate")}')]
-        rows += [(esc(a['label']), f'{a["clicks"]} clicks in the pit menu', self.badge(doc, a)) for a in part['adjusters']]
-        rows.append(('Click range', 'low-speed ×{} to ×{}, high-speed ×{} to ×{} of the baseline'.format(*doc['click_span']['slow'], *doc['click_span']['fast']),
-                     self.badge(doc, doc['click_span'])))
+            rows = [('Ride frequency', f'{basis["frequency_hz"]:g} Hz, averaged over both axles'),
+                    ('Wheel rates', f'{wheel}<br>the car\'s own, × {basis["scale"]:.2f}')]
+        rows += [(esc(a['label']), f'{a["clicks"]} clicks in the pit menu') for a in part['adjusters']]
+        rows.append(('Click range', 'low-speed ×{} to ×{}, high-speed ×{} to ×{} of the baseline'.format(*doc['click_span']['slow'], *doc['click_span']['fast'])))
         return part['name'], rows, ['Damping keeps the share of critical damping the car came with, on the new springs. '
-                                    f'A real kit of this kind has camber top mounts: {part["camber_mounts"]}. '
+                                    f'A kit of this kind has camber top mounts: {part["camber_mounts"]}. '
                                     'They are not modelled; the car keeps the camber range it has.']
 
     def anti_roll_bars_detail(self, doc, part):
@@ -344,20 +330,16 @@ class Window(QtWidgets.QMainWindow):
             holes, basis = bar_holes(part, self.profile, axle)
             name, n = axle.capitalize(), len(holes)
             if basis['kind'] == 'real bar':
-                fit, stock = part['fitments'][self.profile['platform']], self.profile.get('anti_roll_bars')
-                rows += [(f'{name} bar', f'{esc(basis["bar"])}<br>as the {esc(fit["based_on"])}', self.badge(doc, fit[axle])),
-                         (f'{name} stiffness', ', '.join(f'{100 * (h - 1):+.0f}%' for h in holes) + ' over the stock bar, hole by hole',
-                          self.badge(doc, fit[axle]))]
-                if stock:
-                    rows.append((f'{name} bar, stock', esc(stock[axle]), self.badge(self.profile, stock)))
+                stock = self.profile.get('anti_roll_bars')
+                rows += [(f'{name} bar', esc(basis['bar']) + (f'<br>stock: {esc(stock[axle])}' if stock else '')),
+                         (f'{name} stiffness', ', '.join(f'{100 * (h - 1):+.0f}%' for h in holes) + ' over the stock bar, hole by hole')]
             else:
-                rows.append((f'{name} stiffness', f"{100 * (holes[0] - 1):+.0f}% to {100 * (holes[-1] - 1):+.0f}% over the car's own bar, "
-                             f'in {n} holes', self.badge(doc, part['stiffness'])))
+                rows.append((f'{name} stiffness', f"{100 * (holes[0] - 1):+.0f}% to {100 * (holes[-1] - 1):+.0f}% over the car's own bar, in {n} holes"))
             if own[axle]:
                 rows.append((f'{name}, on this car', f'{own[axle] / 1000:g} → {own[axle] * holes[0] / 1000:.1f}'
-                             + (f' to {own[axle] * holes[-1] / 1000:.1f}' if n > 1 else '') + ' N/mm', 'worked out from the car\'s own bar'))
+                             + (f' to {own[axle] * holes[-1] / 1000:.1f}' if n > 1 else '') + ' N/mm'))
             else:
-                rows.append((f'{name}, on this car', 'the car has no bar here, so none is fitted', ''))
+                rows.append((f'{name}, on this car', 'the car has no bar here, so none is fitted'))
         return part['name'], rows, ['Either end can be left as the car came, to move the balance: a stiffer rear bar alone makes '
                                     'the car turn more, a stiffer front bar alone less. The pit menu takes equal steps, so holes '
                                     'between the softest and the stiffest are spread evenly.']
@@ -365,19 +347,16 @@ class Window(QtWidgets.QMainWindow):
     def tyres_detail(self, doc, part):
         cars = compounds(text(self.files, 'tyres.ini'))
         g = part['grip']
-        rows = [('Treadwear', f'{part["treadwear"]["value"]:g}', self.badge(doc, part['treadwear'])),
-                ('Tread depth', f'{part["tread_mm"]["value"]:g} mm', self.badge(doc, part['tread_mm'])),
-                ('Grip', f'{g["scale"]:.2f} × a {esc(doc["classes"][g["class"]]["name"])}<br>range {g["range"][0]:.2f}–{g["range"][1]:.2f}<br>'
-                         f'{esc(g.get("note", ""))}', self.badge(doc, g)),
-                ('When hot', f'loses {100 * part["heat_fade"]["value"]:.1f}% of its grip above its window<br>{esc(part["heat_fade"].get("note", ""))}',
-                 self.badge(doc, part['heat_fade'])),
-                ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s<br>{esc(part["wear_rate"].get("note", ""))}',
-                 self.badge(doc, part['wear_rate']))]
+        rows = [('Treadwear', f'{part["treadwear"]["value"]:g}'),
+                ('Tread depth', f'{part["tread_mm"]["value"]:g} mm'),
+                ('Grip', f'{g["scale"]:.2f} × a {esc(doc["classes"][g["class"]]["name"])}'),
+                ('When hot', f'loses {100 * part["heat_fade"]["value"]:.1f}% of its grip above its window'),
+                ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s')]
         try:
             ref, factor = reference(part, cars, self.cat, self.profile)
             made = [size_made(part, ref['width'][a], ref['radius'][a]) or 'not listed' for a in ('front', 'rear')]
-            rows += [('On this car', f'the car\'s {esc(ref["name"])} compound with {100 * (factor - 1):+.1f}% grip', 'worked out from the classes'),
-                     ('Made in the car\'s size', f'{made[0]} front, {made[1]} rear', self.badge(doc, part['sizes']))]
+            rows += [('On this car', f'the car\'s {esc(ref["name"])} compound with {100 * (factor - 1):+.1f}% grip'),
+                     ('Made in the car\'s size', f'{made[0]} front, {made[1]} rear')]
             note = []
         except AssertionError as e:
             note = [str(e)]
@@ -386,15 +365,15 @@ class Window(QtWidgets.QMainWindow):
 
     def weight_detail(self, doc, part):
         pct, mass = part['percent']['value'], Car.read(self.files).mass
-        rows = [('Change', f'{pct:+g}% of the car\'s mass', self.badge(doc, part['percent'])),
-                ('On this car', f'{mass:.0f} → {round(mass * (1 + pct / 100))} kg with driver', '')]
+        rows = [('Change', f'{pct:+g}% of the car\'s mass'),
+                ('On this car', f'{mass:.0f} → {round(mass * (1 + pct / 100))} kg with driver')]
         return part['name'], rows, [part['summary'] + '.']
 
     def power_detail(self, doc, part):
-        rows = [(f'{g["percent"]:+g}%', esc(g['label']), trust(doc['confidence'])) for g in doc['guide']]
+        rows = [(f'{g["percent"]:+g}%', esc(g['label'])) for g in doc['guide']]
         b = self.report and (self.report['before']['power_kw'] / HP, self.report['after']['power_kw'] / HP)
         self.power_label.setText(f'<h3>{self.build.power:+g}%</h3>' + (f'{b[0]:.0f} → {b[1]:.0f} hp at the wheels' if b else ''))
-        return 'Power', rows, ['A rough guide to what each figure stands for, not researched.']
+        return 'Power', rows, ['A rough guide to what each figure stands for.']
 
     def draw_settings(self, category, part):
         """The fitted coilovers' ride height and clicks, or the fitted bars' holes. These rows only exist for the

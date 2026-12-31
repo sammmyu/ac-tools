@@ -170,7 +170,7 @@ def describe(report):
         c, basis = p['coilovers'], p['coilovers']['basis']
         if basis['kind'] == 'real kit':
             s = basis['springs_n_mm']
-            how = f'springs of the {basis["based_on"]}, {s["front"]:g} / {s["rear"]:g} N/mm'
+            how = f'springs {s["front"]:g} / {s["rear"]:g} N/mm'
         else:
             how = f'derived: the car\'s own wheel rates scaled {basis["scale"]:.2f}x to a {basis["frequency_hz"]:g} Hz ride'
         out.append(f'coilovers: {c["name"]}, {how}')
@@ -179,8 +179,7 @@ def describe(report):
     if 'anti_roll_bars' in p:
         out.append(f'anti-roll bars: {p["anti_roll_bars"]["name"]}')
         for axle, x in p['anti_roll_bars']['axles'].items():
-            how = f'as the {x["basis"]["based_on"]}' if x['basis']['kind'] == 'real bar' else "derived from the car's own bar"
-            out.append(f'  {axle}: {x["was"] / 1000:g} to {x["rate"] / 1000:g} N/mm on hole {x["hole"] + 1} of {x["holes"]}, {how}')
+            out.append(f'  {axle}: {x["was"] / 1000:g} to {x["rate"] / 1000:g} N/mm on hole {x["hole"] + 1} of {x["holes"]}')
     if 'power' in p:
         w = p['power']
         out.append(f'power: {w["percent"]:+g}% on the torque curve' + (f', clutch uprated to {w["clutch_nm"]} Nm' if 'clutch_nm' in w else ''))
