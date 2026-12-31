@@ -237,6 +237,16 @@ def mats_to_frames(m):
     return out
 
 
+def track_mats(anim, fr):
+    """One track's frames as (n,4,4) float64 matrices, whichever version the file is."""
+    return frames_to_mats(fr) if anim.version == 2 else fr.astype('f8')
+
+
+def mats_track(anim, m):
+    """Matrices back into the frame layout of anim's version."""
+    return mats_to_frames(m) if anim.version == 2 else np.asarray(m, '<f4')
+
+
 # ---------------------------------------------------------------- KNH
 
 @dataclass
