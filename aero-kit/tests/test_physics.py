@@ -47,7 +47,7 @@ def test_model_to_physics(car, car_dir):
 
 def test_kit_adds_downforce(car, car_dir):
     wings = physics.kit_wings(car, Kit(), ANCHORS)
-    assert [w.kind for w in wings] == ['wing', 'splitter', 'canards'] and wings[0].setup and not wings[1].setup
+    assert [w.kind for w in wings] == ['wing', 'splitter', 'canards'] and [bool(w.setup) for w in wings] == [True, True, False]
     r = at200(physics.balance(car, wings))
     assert r['down_kg'] > at200(physics.balance(car))['down_kg'] + 100 and 20 < r['front_pct'] < 80
     if car_dir.name == E92:
@@ -114,8 +114,9 @@ def test_setup_entry_for_the_rear_wing(files, car):
     out = physics.apply(files, physics.kit_wings(car, Kit(), ANCHORS))
     n = max(w.index for w in car.wings) + 1
     tail = out['setup.ini'][len(files['setup.ini']):].decode('latin-1')
-    assert f'[WING_{n}]' in tail and 'TAB=AERO' in tail and 'MIN=0' in tail and 'MAX=12' in tail
-    assert f'[WING_{n}]' in out['aero.ini'].decode('latin-1') and tail.count('[WING_') == 1
+    wing, splitter = tail.split(f'[WING_{n + 1}]')
+    assert f'[WING_{n}]' in wing and 'TAB=AERO' in wing and 'MIN=0' in wing and 'MAX=12' in wing and 'NAME=Rear wing' in wing
+    assert f'[WING_{n}]' in out['aero.ini'].decode('latin-1') and tail.count('[WING_') == 2, 'the canards are fixed'
     # the pits start from the angle in aero.ini
     assert f'[WING_{n}]' in out['aero.ini'].decode('latin-1').split('ANGLE=6')[0]
 
@@ -126,7 +127,7 @@ def test_stale_setup_entry_is_replaced(files, car):
     stale['setup.ini'] = files['setup.ini'] + f'\n[WING_{n}]\nTAB=AERO\nNAME=Old\nMAX=3\n\n[WING_{n + 1}]\nNAME=Older\n'.encode()
     setup = physics.apply(stale, physics.kit_wings(car, Kit(), ANCHORS))['setup.ini'].decode('latin-1')
     assert setup.count(f'[WING_{n}]') == 1 and 'NAME=Old' not in setup and 'NAME=Rear wing' in setup
-    assert f'[WING_{n + 1}]' not in setup           # the splitter must not become adjustable by accident
+    assert setup.count(f'[WING_{n + 1}]') == 1 and 'NAME=Older' not in setup and 'NAME=Front splitter' in setup
 
 
 def test_tolerates_sloppy_mod_data(files):
@@ -283,6 +284,48 @@ def test_flat_floor_makes_little_downforce(car):
     assert 5 < flat < 0.3 * down(floor_anchor()), 'without a ramp to pull air through, the floor only takes the edge off the lift'
 
 
+# ---------------------------------------------------------------- splitter pit setting
+
+def splitter_at(car, trim):
+    kit = Kit()
+    kit.splitter.trim = trim
+    w, = physics.kit_wings(car, kit, {'splitter': ANCHORS['splitter']})
+    row = at200(physics.balance(car, [w]))
+    return w, next(down for name, down, _ in row['wings'] if name == 'SPLITTER')
+
+
+def test_splitter_setting_trades_front_downforce(car):
+    down = [splitter_at(car, t)[1] for t in range(5)]
+    assert down == sorted(down) and len(set(down)) == 5, 'each click up is more downforce'
+    assert down[0] == pytest.approx(0.80 * down[2], rel=0.01) and down[4] == pytest.approx(1.10 * down[2], rel=0.01)
+    w = splitter_at(car, 2)[0]
+    assert w.angle == 2 and physics._look(w.cl, w.angle) == physics._look(physics.SPLITTER_CL, 0), 'setting 2 is the plate as designed'
+    assert splitter_at(car, 9)[0].angle == 4 and splitter_at(car, -3)[0].angle == 0, 'held to what the pits offer'
+
+
+def test_splitter_setting_is_in_the_pits(files, car):
+    kit = Kit()
+    kit.splitter.trim = 3
+    out = physics.apply(files, physics.kit_wings(car, kit, ANCHORS))
+    n = max(w.index for w in car.wings) + 2
+    entry = out['setup.ini'].decode('latin-1').split(f'[WING_{n}]')[1]
+    assert all(x in entry for x in ('TAB=AERO', 'NAME=Front splitter', 'MIN=0', 'MAX=4', 'STEP=1', 'HELP=HELP_FRONT_SPLITTER'))
+    wing = out['setup.ini'].decode('latin-1').split(f'[WING_{n - 1}]')[1].split('[WING_')[0]
+    assert 'SHOW_CLICKS=2' in entry and 'SHOW_CLICKS=0' in wing, 'the splitter shows a position, the wing its angle in degrees'
+    section = out['aero.ini'].decode('latin-1').split(f'[WING_{n}]')[1].split('[WING_')[0]
+    assert 'NAME=SPLITTER' in section and 'ANGLE=3' in section, 'the pits start from the angle in aero.ini'
+    again = physics.CarAero.from_data(out)
+    assert at200(physics.balance(again))['front_kg'] == pytest.approx(at200(physics.balance(car, physics.kit_wings(car, kit, ANCHORS)))['front_kg'], abs=0.1)
+
+
+def test_a_car_with_its_own_entries_gets_the_kits_told_apart(files, car):
+    n = max(w.index for w in car.wings)
+    own = files.copy()
+    own['setup.ini'] = files['setup.ini'] + f'\n[WING_{n}]\nTAB=AERO\nNAME=Front splitter\nMIN=0\nMAX=2\nPOS_X=0.5\nPOS_Y=2\n'.encode()
+    setup = physics.apply(own, physics.kit_wings(car, Kit(), ANCHORS))['setup.ini'].decode('latin-1')
+    assert setup.count('NAME=Front splitter') == 1 and 'NAME=Kit front splitter' in setup and 'NAME=Rear wing' in setup
+
+
 # ---------------------------------------------------------------- splitter tunnels
 
 def test_tunnels_add_front_downforce(car):
@@ -294,7 +337,8 @@ def test_tunnels_add_front_downforce(car):
     plain, = physics.kit_wings(car, Kit(), {'splitter': ANCHORS['splitter']})
     a = ANCHORS['splitter']
     cut, = physics.kit_wings(car, Kit(), {'splitter': Anchor(a.pos, a.span, a.chord, 0.0, dict(tunnel_share=0.36, tunnel_rise=0.06, clearance=0.08))})
-    assert np.array_equal(plain.cl, physics.SPLITTER_CL) and np.array_equal(plain.cd, physics.SPLITTER_CD)
+    shift = (physics.SPLITTER_MID, 0)
+    assert np.array_equal(plain.cl, physics.SPLITTER_CL + shift) and np.array_equal(plain.cd, physics.SPLITTER_CD + shift)
     assert (cut.cl[:, 1] - plain.cl[:, 1]) == pytest.approx(tunnel(), abs=1e-4) and (cut.cd[:, 1] > plain.cd[:, 1]).all()
     stock = at200(physics.balance(car))
     gain = lambda w: at200(physics.balance(car, [w]))['front_kg'] - stock['front_kg']

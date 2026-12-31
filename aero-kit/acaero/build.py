@@ -6,7 +6,7 @@ from pathlib import Path
 
 from acrhd.build import add_parent, edit, rename_sound, sub1
 
-from . import acd, model, physics
+from . import acd, model, physics, stock
 from .fit import analyse
 from .kit import Kit
 from .parts import generate
@@ -65,12 +65,51 @@ def load_source(car_dir):
     return files, paths
 
 
+NO_STOCK_WING = 'the car has no separate rear wing to take off: its own bodywork is left as it is'
+
+
+def swaps(kit):
+    """Whether this kit takes the car's own rear wing off: only a wing of the kit's replaces it."""
+    return bool(kit.wing.enabled and kit.wing.replace_stock)
+
+
+def strip_stock(main, kit):
+    """Take the car's own rear wing off its main model where the kit asks for that, before anything is fitted.
+    Returns (what was found or None, notes on what was done to the model)."""
+    if not swaps(kit):
+        return None, []
+    found = stock.find_wing(main)
+    if found is None:
+        return None, [NO_STOCK_WING]
+    stock.remove(main, found.boxes)
+    notes = [f'the car\'s own rear wing is taken off ({found.pieces} pieces, {found.span:.2f} m wide)']
+    if found.pieces == found.blades:
+        notes.append('only its blade is a separate piece: whatever held it up is part of the body and stays')
+    if found.kept:
+        notes.append(f'lamps, glass and meshes with no joined-up pieces are never taken, so these stay: {", ".join(found.kept)}')
+    return found, notes
+
+
+def less_stock(car, kit, found):
+    """The car's aero for a kit that took its own wing off: (aero, what was cut or None, notes)."""
+    if found is None:
+        return car, None, []
+    less, cut = physics.less_stock_wing(car, kit.wing.stock_share)
+    return less, cut, [f'{100 * (1 - cut["keep"]):.0f}% of the lift and drag of the car\'s {cut["name"]} aero section goes with it'
+                       if cut else 'the car has no rear aero section making downforce, so its physics are left as they are']
+
+
 def fit(car_dir, kit, say):
     """Everything worked out from the source car, in memory: nothing is written until this has succeeded."""
     files, paths = load_source(car_dir)
     car = physics.CarAero.from_data(files)
     say(f'fitting parts to {paths[0].name}')
     main = model.read_model(paths[0])
+    found, notes = strip_stock(main, kit)
+    less, cut, more = less_stock(car, kit, found)
+    notes += more
+    for n in notes:
+        say(f'  {n}')
     parts = generate(analyse(main, kit.exclude_nodes), kit)
     for p in parts.problems:
         say(f'  not fitted: {p}')
@@ -78,17 +117,21 @@ def fit(car_dir, kit, say):
     wings = physics.kit_wings(car, kit, parts.anchors)
 
     # the same meshes go into the lower levels of detail too, so the kit does not vanish a few metres away.
-    # The far-distance models are left alone once the kit would outweigh the whole car in them.
+    # The far-distance models are left alone once the kit would outweigh the whole car in them, but a wing of
+    # the car's own comes off every one of them, or it would be back at a distance.
     kit_tris, models = sum(len(p.idx) for p in parts.meshes) // 3, {}
     for i, p in enumerate(paths):
         m = main if i == 0 else model.read_model(p)
-        if i and kit_tris > sum(len(n.idx) for n, *_ in m.root.walk() if n.cls in (2, 3)) // 3:
-            continue
-        model.add_parts(m, parts.meshes, model.ensure_material(m, kit.material, None if i == 0 else main))
-        models[p.name] = model.model_bytes(m)
+        gone = stock.remove(m, found.boxes) if found and i else 0
+        carries = not i or kit_tris <= sum(len(n.idx) for n, *_ in m.root.walk() if n.cls in (2, 3)) // 3
+        if carries:
+            model.add_parts(m, parts.meshes, model.ensure_material(m, kit.material, None if i == 0 else main))
+        if carries or gone:
+            models[p.name] = model.model_bytes(m)
     report = dict(source=Path(car_dir).name, parts=sorted(parts.anchors), problems=parts.problems, models=list(models),
-                  fit=parts.log, balance=dict(stock=physics.balance(car), kit=physics.balance(car, wings)))
-    return files, physics.apply(files, wings), models, report
+                  fit=parts.log, balance=dict(stock=physics.balance(car), kit=physics.balance(less, wings)),
+                  stock_wing=dict(notes=notes, removed=found is not None, cut=cut))
+    return files, physics.apply(files, wings, cut), models, report
 
 
 def build(car_dir, kit: Kit, build_root, say=print):

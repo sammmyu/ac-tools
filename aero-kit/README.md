@@ -65,6 +65,22 @@ Use in place for a car that is already your own variant, such as an RHD conversi
 
 These are generic shapes, not copies of any particular product.
 
+## Replacing the car's own wing
+
+For a car that already has a fixed rear wing, such as the Kunos Cayman GT4. Off by default; set **Car's own wing** to "Take it off" in the Rear wing section, or put `"wing": {"replace_stock": true}` in a kit file. It only applies while the kit has a rear wing of its own.
+
+- **Model.** The tool finds the wing itself: a wide, slim piece at the back that stands clear of the body with nothing above it, plus the uprights, brackets and bolts that reach from it down to the boot. They are deleted from every level of detail, including the far ones that carry no kit, and the kit's wing is then fitted to the bare boot.
+- **Physics.** The game's data seldom has a section for the wing alone. A Kunos car has one section for the whole rear of the body (wing, spoiler lip and tail together), so the wing's part of it has to be estimated. **Its share of the rear downforce** says how much of that section's lift and drag goes with the wing: 70% by default, 0% leaves the car's own aero untouched, 100% takes all of it. On the GT4 the section makes 38 kg at 200 km/h, so 70% leaves 11 kg and the kit's wing is added to that.
+- **Setup menu.** The car's own "Rear wing" entry is removed, and the kit's wing takes its place on the AERO tab.
+
+| The editor says | Meaning |
+|---|---|
+| The car has no separate rear wing to take off | Nothing was found: the car has no wing, or its wing is modelled as one piece with the body. The model and the physics are left as they are |
+| Only its blade is a separate piece | The uprights are part of the body and stay as stumps |
+| Lamps, glass and meshes with no joined-up pieces are never taken, so these stay | Something touching the old wing was left behind: a brake light on it (the game looks lamps up by name), or a mesh the mod exported as loose triangles, where the tool cannot tell a bracket from the boot lid |
+
+Not handled: wings that move (active spoilers), and spoiler lips that sit directly on the boot. `python -m acaero.telemetry compare` on a run before and after is the way to check the share against how the car actually sits at speed.
+
 ## Checking the suspension in game
 
 After every session the game writes a telemetry recording to `Documents\Assetto Corsa\aim\telemetry_dump.act`, and overwrites it next time. `acaero.telemetry` reads it and reports, per axle, how far the suspension compresses, how close it gets to its bump stops, and how much downforce the springs are carrying.
@@ -124,8 +140,8 @@ On the BMW with default settings the estimate is about 110 kg at 200 km/h for ab
 
 - **Fit.** The car's exterior is read from its main model. The wing's uprights are cast down onto the boot deck, the splitter follows the bumper's outline seen from above, the canards are laid along the bumper skin ahead of the front wheel arch, and the floor follows a height map of the belly taken from below. A part that cannot be placed is left out with a reason.
 - **Model.** The parts are added to the main model and to the lower-detail models that are detailed enough to carry them, with their own carbon or gloss-black material.
-- **Physics.** Each part becomes an extra `[WING_n]` section in `aero.ini` at its real position and size, with generated lift and drag tables. The splitter's downforce depends on its height above the road. The car's existing aero sections are left as they are.
-- **Setup menu.** The rear wing angle is adjustable on the AERO tab. The splitter, canards and floor are fixed.
+- **Physics.** Each part becomes an extra `[WING_n]` section in `aero.ini` at its real position and size, with generated lift and drag tables. The splitter's downforce depends on its height above the road. The car's existing aero sections are left as they are, unless its own wing is replaced (see above).
+- **Setup menu.** On the AERO tab the rear wing's angle is adjustable, and the front splitter has a setting from 0 to 4: 2 is the plate as designed, 0 gives about a fifth less downforce and 4 a tenth more. "Pit setting" in the editor chooses where it starts. Where the car has an entry of its own with the same name, the kit's is called "Kit front splitter" or "Kit rear wing". The canards and floor are fixed.
 - **Aero balance.** The editor and the build report show drag, downforce and the share of downforce on the front axle. A front share a few points below the car's static front weight share is the usual target; well above it the car oversteers in fast corners, well below it understeers.
 - **Car folder.** Data is written unpacked, because a packed `data.acd` only works under the folder name it was packed for. The name gains " Aero", the sound bank follows the new folder name, and `ui/` gets the `parent` link and an AERO badge. A car that is already nested (like an S1) gains a sibling under the same parent.
 
@@ -137,6 +153,7 @@ On the BMW with default settings the estimate is about 110 kg at 200 km/h for ab
 | `acaero/physics.py` | Aero sections, lookup tables, balance estimate |
 | `acaero/model.py` | Model files: materials, textures, adding meshes |
 | `acaero/fit.py`, `acaero/parts.py` | Measuring the car and generating the parts |
+| `acaero/stock.py` | Finding the car's own rear wing and taking it off |
 | `acaero/build.py` | Building the new car folder, applying in place, undo |
 | `acaero/gui.py` | The editor |
 | `acaero/telemetry.py` | Reading the game's telemetry recording, suspension comparison |
@@ -149,8 +166,9 @@ Model reading, car data reading (packed or unpacked) and the preview renderer co
 - **The aero numbers are estimates** from textbook wing formulas, not measurements. Use the balance readout to compare setups, not as absolute figures.
 - **The floor is untested in game.** Its downforce rises as the car squats, which on soft springs could make the car bounce at speed; nothing has been driven with it yet.
 - **The floor is a plate under the car, not a rebuilt underbody.** The original bumper and exhaust stay as they are above the diffuser.
-- **The wing does not visibly tilt** when its angle is changed in the setup menu; only the physics changes.
+- **The wing does not visibly tilt** when its angle is changed in the setup menu, and the splitter does not move with its setting; only the physics changes.
 - **Carbon or black only.** Body-coloured parts would need per-skin paint handling.
-- **Fit assumes a saloon or coupé with Kunos-style node names.** Hatchbacks, cars with an existing wing or splitter, and mods with unusual naming may get a partial kit or a poor fit; `exclude_nodes` in the kit file keeps named nodes out of the measurement.
+- **Fit assumes a saloon or coupé with Kunos-style node names.** Hatchbacks, cars with an existing splitter, and mods with unusual naming may get a partial kit or a poor fit; `exclude_nodes` in the kit file keeps named nodes out of the measurement. A car that keeps its own wing gets the kit's wing stood on top of it: take the car's own off instead.
+- **Replacing the car's own wing is tried on one car**, the Kunos Cayman GT4, and not yet seen in game. The share of the rear aero that goes with the old wing is a guess, and a shadow of the old wing may still be painted into the boot's textures.
 - **Protected mod models cannot be read** and are refused.
 - **Online use** needs the server to have the same car folder.
