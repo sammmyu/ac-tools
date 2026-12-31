@@ -1,6 +1,6 @@
 # aero-kit
 
-Fits a rear wing, a front splitter and canards to an Assetto Corsa car and gives them matching aero physics. The parts are generated to fit the car's own bodywork, and the result is either a new car folder (`<car>_aero`) that Content Manager nests under the original the way it does the Kunos S1 cars, or the same car folder changed in place with its original files kept for undo.
+Fits a rear wing, a front splitter, canards and a flat floor with a rear diffuser to an Assetto Corsa car and gives them matching aero physics. The parts are generated to fit the car's own bodywork, and the result is either a new car folder (`<car>_aero`) that Content Manager nests under the original the way it does the Kunos S1 cars, or the same car folder changed in place with its original files kept for undo.
 
 Early version: built against one car (BMW M3 E92 Step1) and trial-built on a few others. Nothing has been checked in the game yet; see Known limits.
 
@@ -92,12 +92,40 @@ After every session the game writes a telemetry recording to `Documents\Assetto 
 
 It needs `EXPORT_ENTIRE_SESSION=1` under `[TELEMETRY]` in the game's `system/cfg/assetto_corsa.ini`, and about ten seconds above 90 km/h before it will give a downforce figure. The file format is undocumented: the layout and units were worked out from one recording, so treat the first real comparison as a check of the tool as well as of the car.
 
+## Splitter tunnels
+
+The splitter's "Underside" setting can make the plate ramp up ahead of each front wheel, behind the lip, like a small diffuser on each side. The lip and the outline do not change, and the tunnels cannot be seen from any normal angle.
+
+| Underside | In a kit file | What it does |
+|---|---|---|
+| Plain plate | `"plain"` | Flat, as before |
+| Tunnels under the bumper | `"tunnels"` | The ramps stop at the bumper's underside |
+| Tunnels up inside the bumper | `"cut"` | The ramps carry on up into the hollow of the bumper, as if its undertray had been cut away |
+
+- **Under the bumper** they only have the gap between the plate and the bumper to rise into: 1.8 cm on the BMW, worth about 4 kg at 200 km/h. They need "Lowered by" at 6 cm or more to do real work, and the air dam that closes that gap is then plainly visible.
+- **Inside the bumper** they get their height with the plate tucked up where it was: 8 cm on the BMW, taking the splitter from about 45 kg to about 57 kg. A column of the plate is left flat wherever the raised part would not be roofed over and walled in ahead and to the side, so nothing shows through the grille or the brake-duct openings. The tunnels' exits open into the wheel arches, where a small step in the plate can be seen ahead of the tyre from close up.
+- **Lowering the whole car does not give them more room**, because the bumper comes down with the plate. It does make the whole splitter work harder.
+
+The numbers come from the same simple duct model as the floor's diffuser, with assumed losses.
+
+## Floor and diffuser
+
+Off by default; tick **Floor and diffuser** in the editor, or put `"floor": {"enabled": true}` in a kit file.
+
+- **Floor.** A flat plate hung just under the lowest point of the car's belly, from where the deepest splitter ends back to the tail. It is as wide as the belly and narrows to pass between the wheels.
+- **Diffuser.** The last stretch of the plate ramps up towards the tail, with fences under it. Length, angle, width, number of fences, and how far it reaches past the tail are adjustable.
+- **Flat floor only.** Set "Rear of the floor" to "Flat, no diffuser" (`"rear": "flat"` in a kit file). The plate then stays level, ends where the body above it lifts away under the tail, and has no fences; the diffuser sliders are greyed out. On its own a flat floor only takes the edge off the car's lift: about 15 kg at 200 km/h on the BMW, against about 110 kg with the diffuser.
+- **Held back automatically.** The ramp is never allowed to rise into the silencer, bumper or exhaust tips above it: a steeper angle than the car has room for is reduced, and the editor says so.
+- **Physics.** One extra aero section whose downforce depends on ground clearance: it grows as the car is lowered, peaks at about 6 to 7 cm, and collapses below about 3 cm. It acts ahead of the rear axle, so it is less rear-biased than the wing, and costs far less drag.
+
+On the BMW with default settings the estimate is about 110 kg at 200 km/h for about 90 N of drag, at 12 cm of clearance. These numbers come from a simple duct model with assumed losses, not from measurement, and are less certain than the wing's.
+
 ## How it works
 
-- **Fit.** The car's exterior is read from its main model. The wing's uprights are cast down onto the boot deck, the splitter follows the bumper's outline seen from above, and the canards are laid along the bumper skin ahead of the front wheel arch. A part that cannot be placed is left out with a reason.
+- **Fit.** The car's exterior is read from its main model. The wing's uprights are cast down onto the boot deck, the splitter follows the bumper's outline seen from above, the canards are laid along the bumper skin ahead of the front wheel arch, and the floor follows a height map of the belly taken from below. A part that cannot be placed is left out with a reason.
 - **Model.** The parts are added to the main model and to the lower-detail models that are detailed enough to carry them, with their own carbon or gloss-black material.
 - **Physics.** Each part becomes an extra `[WING_n]` section in `aero.ini` at its real position and size, with generated lift and drag tables. The splitter's downforce depends on its height above the road. The car's existing aero sections are left as they are.
-- **Setup menu.** The rear wing angle is adjustable on the AERO tab. The splitter and canards are fixed.
+- **Setup menu.** The rear wing angle is adjustable on the AERO tab. The splitter, canards and floor are fixed.
 - **Aero balance.** The editor and the build report show drag, downforce and the share of downforce on the front axle. A front share a few points below the car's static front weight share is the usual target; well above it the car oversteers in fast corners, well below it understeers.
 - **Car folder.** Data is written unpacked, because a packed `data.acd` only works under the folder name it was packed for. The name gains " Aero", the sound bank follows the new folder name, and `ui/` gets the `parent` link and an AERO badge. A car that is already nested (like an S1) gains a sibling under the same parent.
 
@@ -119,6 +147,8 @@ Model reading, car data reading (packed or unpacked) and the preview renderer co
 
 - **Not yet seen in game.** File round trips and offscreen renders pass, but materials, shadows, the AERO setup tab and the renamed sound have not been checked in Assetto Corsa.
 - **The aero numbers are estimates** from textbook wing formulas, not measurements. Use the balance readout to compare setups, not as absolute figures.
+- **The floor is untested in game.** Its downforce rises as the car squats, which on soft springs could make the car bounce at speed; nothing has been driven with it yet.
+- **The floor is a plate under the car, not a rebuilt underbody.** The original bumper and exhaust stay as they are above the diffuser.
 - **The wing does not visibly tilt** when its angle is changed in the setup menu; only the physics changes.
 - **Carbon or black only.** Body-coloured parts would need per-skin paint handling.
 - **Fit assumes a saloon or coupé with Kunos-style node names.** Hatchbacks, cars with an existing wing or splitter, and mods with unusual naming may get a partial kit or a poor fit; `exclude_nodes` in the kit file keeps named nodes out of the measurement.

@@ -31,12 +31,12 @@ from acrhd.paths import ac_root
 
 from . import build as B
 from .fit import analyse, visible_meshes
-from .kit import ENDPLATES, WING_MOUNTS, Kit
+from .kit import ENDPLATES, FLOOR_REARS, SPLITTER_UNDERSIDES, WING_MOUNTS, Kit
 from .parts import Parts, generate_part
 
 TEST_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 SW_DLL = Path(PySide6.__file__).parent / 'opengl32sw.dll'       # the Mesa software renderer Qt ships
-KINDS = ('wing', 'splitter', 'canards')
+KINDS = ('wing', 'splitter', 'canards', 'floor')
 LOAD, SAVE = 'Load settings…', 'Save settings…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
 APPLY, REMOVE = 'Modify this car', 'Undo modification'
@@ -58,8 +58,13 @@ SPEEDS = (100, 150, 200, 250)
 UNITS = {'m': (1, 0.01, 2, ' m'), 'cm': (100, 0.005, 1, ' cm'), 'mm': (1000, 0.001, 0, ' mm'),
          'deg': (1, 0.5, 1, '°'), 'pct': (100, 0.01, 0, ' %'), '': (1, 0.01, 2, ''), 'n': (1, 1, 0, '')}
 # what a drop-down calls each value; a value with no entry here is shown as kit.py spells it
-NAMES = {'standard': 'Standard', 'swan': 'Swan neck', 1: 'Single', 2: 'Dual element',
-         'rect': 'Rectangular', 'cut': 'Cut corner', 'swept': 'Swept', 'none': 'None'}
+# what each drop-down shows for each value, by setting: two settings may use the same word for different things
+NAMES = {'mount': {'standard': 'Standard', 'swan': 'Swan neck'},
+         'elements': {1: 'Single', 2: 'Dual element'},
+         'endplate': {'rect': 'Rectangular', 'cut': 'Cut corner', 'swept': 'Swept', 'none': 'None'},
+         'rear': {'diffuser': 'Diffuser', 'flat': 'Flat, no diffuser'},
+         'underside': {'plain': 'Plain plate', 'tunnels': 'Tunnels under the bumper',
+                       'cut': 'Tunnels up inside the bumper'}}
 # part: (title, rows); a row is (setting, label, low, high, unit) for a slider or (setting, label, values) for a drop-down
 SPEC = {
     'wing': ('Rear wing', [
@@ -73,14 +78,23 @@ SPEC = {
         ('endplate_len', 'Endplate length', 0.15, 0.60, 'cm')]),
     'splitter': ('Front splitter', [
         ('protrusion', 'Sticks out', 0.0, 0.20, 'cm'), ('depth', 'Reach under car', 0.15, 0.80, 'cm'),
-        ('drop', 'Lowered by', -0.03, 0.08, 'cm'), ('thickness', 'Thickness', 0.005, 0.03, 'mm')]),
+        ('drop', 'Lowered by', -0.03, 0.08, 'cm'), ('thickness', 'Thickness', 0.005, 0.03, 'mm'),
+        ('underside', 'Underside', SPLITTER_UNDERSIDES), ('tunnel_rise', 'Tunnel height', 0.02, 0.10, 'cm')]),
     'canards': ('Canards', [
         ('count', 'Per side', 1, 3, 'n'), ('length', 'Length', 0.15, 0.45, 'cm'), ('width', 'Width', 0.05, 0.18, 'cm'),
         ('rise', 'Rise', 0, 30, 'deg'), ('curl', 'Curl', 0, 0.8, '')]),
+    'floor': ('Floor and diffuser', [
+        ('rear', 'Rear of the floor', FLOOR_REARS),
+        ('diffuser_len', 'Diffuser length', 0.30, 1.20, 'cm'), ('diffuser_angle', 'Diffuser angle', 0, 18, 'deg'),
+        ('width', 'Diffuser width', 0.40, 1.00, 'pct'), ('strakes', 'Fences', 0, 7, 'n'),
+        ('overhang', 'Past the tail', 0.0, 0.15, 'cm'), ('drop', 'Lowered by', -0.02, 0.06, 'cm')]),
 }
 # settings that only mean something while another one has a certain value
 NEEDS = {('wing', 'flap_chord'): lambda w: w.elements == 2, ('wing', 'flap_angle'): lambda w: w.elements == 2,
-         ('wing', 'endplate_h'): lambda w: w.endplate != 'none', ('wing', 'endplate_len'): lambda w: w.endplate != 'none'}
+         ('wing', 'endplate_h'): lambda w: w.endplate != 'none', ('wing', 'endplate_len'): lambda w: w.endplate != 'none',
+         ('splitter', 'tunnel_rise'): lambda s: s.underside != 'plain',
+         **{('floor', n): lambda f: f.rear == 'diffuser'
+            for n in ('diffuser_len', 'diffuser_angle', 'width', 'strakes', 'overhang')}}
 
 
 # ---------------------------------------------------------------- OpenGL choice
@@ -362,9 +376,9 @@ class Field:
 class Choice:
     """A drop-down for a setting that takes one of a few values."""
 
-    def __init__(self, form, label, values, on_change):
+    def __init__(self, form, label, values, on_change, names=None):
         self.values, self.box = list(values), QtWidgets.QComboBox()
-        self.box.addItems([NAMES.get(v, str(v)) for v in self.values])
+        self.box.addItems([(names or {}).get(v, str(v)) for v in self.values])
         form.addRow(label, self.box)
         self.widgets = (form.labelForField(self.box), self.box)
         self.box.currentIndexChanged.connect(lambda i: on_change(self.values[i]))
@@ -457,8 +471,9 @@ class Window(QtWidgets.QMainWindow):
             g = QtWidgets.QGroupBox(title, checkable=True)
             form = QtWidgets.QFormLayout(g)
             for name, label, *rest in rows:
-                self.fields[kind, name] = (Choice if len(rest) == 1 else Field)(
-                    form, label, *rest, lambda v, k=kind, n=name: self.changed(k, n, v))
+                report = lambda v, k=kind, n=name: self.changed(k, n, v)
+                self.fields[kind, name] = (Choice(form, label, *rest, report, NAMES.get(name)) if len(rest) == 1
+                                           else Field(form, label, *rest, report))
             self.warns[kind] = QtWidgets.QLabel(wordWrap=True, visible=False, styleSheet='color: #b25a00')
             form.addRow(self.warns[kind])                        # why this part, or a piece of it, is missing
             g.toggled.connect(lambda on, k=kind: self.changed(k, 'enabled', on))
@@ -811,8 +826,9 @@ class SelfTest(QtCore.QObject):
             for name, value in kw.items():
                 f[kind, name].slider.setValue(round(value / f[kind, name].step))
 
-        def pick(name, value):
-            f['wing', name].box.setCurrentIndex(f['wing', name].values.index(value))
+        def pick(name, value, kind='wing'):
+            f[kind, name].box.setCurrentIndex(f[kind, name].values.index(value))
+            expect(f[kind, name].box.currentText() == NAMES[name][value], f'{name} shows its own label for {value}')
 
         def usable(*names):
             return [f['wing', n].slider.isEnabled() for n in names]
@@ -860,6 +876,25 @@ class SelfTest(QtCore.QObject):
             expect(usable('flap_chord', 'endplate_h') == [True, False], 'greying out is wrong after a reload')
             pick('endplate', 'swept')                            # what gets built in the next step
 
+        def floor_held():                                        # a ramp steeper than the tail allows, and it says so
+            p, w = win.car.parts['floor'], win.warns['floor']
+            expect(p.meshes and p.problems and not w.isHidden() and 'held to' in w.text(),
+                   f'a diffuser too steep for the car was not held back with a reason shown: {p.problems}')
+
+        def diffuser_back():                                     # the flat floor was level and greyed its diffuser sliders
+            p = win.car.parts['floor']
+            expect(p.meshes and not p.problems and p.log['floor']['diffuser_angle'] == 0 and p.log['floor']['fences'] == 0,
+                   f'the flat floor still has a diffuser: {p.log.get("floor")}')
+            expect(not f['floor', 'diffuser_angle'].slider.isEnabled() and not f['floor', 'strakes'].slider.isEnabled(),
+                   'diffuser sliders stay live with no diffuser')
+            pick('rear', 'diffuser', 'floor')
+            expect(f['floor', 'diffuser_angle'].slider.isEnabled(), 'diffuser sliders stay grey with the diffuser back')
+
+        def tunnels_made():                                      # the lowered splitter got its tunnels, and the slider woke up
+            p = win.car.parts['splitter']
+            expect(p.meshes and p.log['splitter'].get('tunnel_rise', 0) > 0.03, f'no tunnels in the splitter: {p.problems}')
+            expect(f['splitter', 'tunnel_rise'].slider.isEnabled(), 'the tunnel height slider stays grey with tunnels chosen')
+
         self.steps = [
             ('00_open', lambda: None),
             ('01_wing_tall_wide_steep', lambda: put('wing', span=1.8, height=0.45, angle=16)),
@@ -877,8 +912,18 @@ class SelfTest(QtCore.QObject):
               for i, e in enumerate(e for e in ENDPLATES if e not in ('rect', 'none'))),
             ('13_endplate_none', no_endplates),
             ('14_kit_reloaded_swept', round_trip),
-            ('15_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
-            ('16_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
+            ('15_floor_on', lambda: (cam(200, 3, 5.0), g['floor'].setChecked(True))),
+            ('16_diffuser_too_steep', lambda: put('floor', diffuser_angle=18, diffuser_len=1.0)),
+            ('17_diffuser_six_fences', lambda: (floor_held(), put('floor', diffuser_angle=8, diffuser_len=0.8, strakes=6))),
+            ('18_floor_flat_no_diffuser', lambda: pick('rear', 'flat', 'floor')),
+            ('19_diffuser_back', diffuser_back),
+            ('20_splitter_low_with_tunnels', lambda: (cam(25, -12, 4.5), put('splitter', drop=0.06),
+                                                      pick('underside', 'tunnels', 'splitter'))),
+            ('21_tunnels_checked', tunnels_made),
+            ('22_tunnels_inside_the_bumper', lambda: (put('splitter', drop=0.0), pick('underside', 'cut', 'splitter'))),
+            ('23_inside_checked', tunnels_made),
+            ('24_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
+            ('25_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
         ]
         self.timer = QtCore.QTimer(self, interval=100, timeout=self.tick)
         self.timer.start()

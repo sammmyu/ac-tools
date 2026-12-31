@@ -214,3 +214,88 @@ def test_dual_element_survives_apply(files, car):
     for a, b in zip(physics.balance(again), physics.balance(car, wings)):
         for key in ('drag_n', 'down_kg', 'front_kg', 'rear_kg'):
             assert a[key] == pytest.approx(b[key], rel=2e-3, abs=0.05)
+
+
+# ---------------------------------------------------------------- floor and diffuser
+
+FLOOR_X = dict(floor_area=4.4, ramp_area=0.7, floor_len=3.4, ramp_len=0.8, fed=0.7, fences=4, clearance=0.12, front_sign=1.0)
+
+
+def floor_anchor(angle=9.0, **extra):
+    return Anchor((0, 0.12, -1.5), span=1.2, chord=4.2, angle=angle, extra=dict(FLOOR_X, **extra))
+
+
+def floor_kit():
+    kit = Kit()
+    kit.floor.enabled = True
+    return kit
+
+
+def test_floor_forces_follow_the_diffuser():
+    total = lambda h=0.12, angle=9.0, **x: sum(physics.floor_forces(h, angle, dict(FLOOR_X, **x)))
+    flat, shallow, good, steep = (total(angle=a) for a in (0, 5, 11, 22))
+    assert 0 < flat < 0.25 * good and flat < shallow < good and steep < good, 'a ramp is what makes the floor work, until it stalls'
+    assert 0.4 < total() < 0.9, 'm2 of downforce area: 75 to 170 kg at 200 km/h'
+    by_height = [total(h=h) for h in (0.30, 0.20, 0.15, 0.12, 0.09, 0.07)]
+    assert by_height == sorted(by_height), 'the closer to the road the more it makes'
+    assert total(h=0.02) < total(h=0.07) and total(h=0.001) < 0.1 * total(), 'until the gap chokes'
+    assert total(fences=0) == total(fences=1) < total(fences=2) < total(fences=6), 'outer walls first, then each fence between'
+    assert total(fed=0.4) < total(fed=1.0) and total(ramp_len=0.5) < total(ramp_len=0.9)
+    floor, ramp = physics.floor_forces(0.12, 9.0, FLOOR_X)
+    assert floor > ramp > 0, 'most of the suction is under the floor ahead of the ramp'
+
+
+def test_floor_adds_downforce_between_the_axles(car, car_dir):
+    stock = at200(physics.balance(car))
+    wing, = physics.kit_wings(car, floor_kit(), {'floor': floor_anchor()})
+    assert wing.name == 'FLOOR' and wing.kind == 'floor' and wing.setup is None and wing.angle == 0
+    r = at200(physics.balance(car, [wing]))
+    gain, front = r['down_kg'] - stock['down_kg'], r['front_kg'] - stock['front_kg']
+    assert 60 < gain < 200 and 0.10 < front / gain < 0.45, 'acts ahead of the rear axle, behind the middle of the car'
+    assert r['drag_n'] - stock['drag_n'] < 0.12 * gain * physics.G, 'cheap in drag: better than 8 to 1'
+    assert wing.gh_cl[0].tolist() == [0, 0] and wing.gh_cl[:, 1].max() > 1.2
+    assert np.interp(0.12, wing.gh_cl[:, 0], wing.gh_cl[:, 1]) == pytest.approx(1.0, abs=1e-3)
+    assert (np.diff(wing.gh_cl[:, 0]) > 0).all() and (wing.cl[:, 1] == wing.cl[0, 1]).all()
+    steeper, = physics.kit_wings(car, floor_kit(), {'floor': floor_anchor(angle=12.0)})
+    assert at200(physics.balance(car, [steeper]))['down_kg'] > r['down_kg']
+    mirrored, = physics.kit_wings(car, floor_kit(), {'floor': Anchor((0, 0.12, 1.5), 1.2, 4.2, 9.0, dict(FLOOR_X, front_sign=-1.0))})
+    assert mirrored.pos[2] - car.offset[2] == pytest.approx(-(wing.pos[2] - car.offset[2])), 'a model that faces the other way'
+
+
+def test_floor_is_off_by_default(car):
+    assert [w.kind for w in physics.kit_wings(car, Kit(), dict(ANCHORS, floor=floor_anchor()))] == ['wing', 'splitter', 'canards']
+
+
+def test_floor_survives_apply(files, car):
+    wings = physics.kit_wings(car, floor_kit(), dict(ANCHORS, floor=floor_anchor()))
+    out = physics.apply(files, wings)
+    assert {'aerokit_floor_AOA_CL.lut', 'aerokit_floor_AOA_CD.lut', 'aerokit_floor_GH_CL.lut', 'aerokit_floor_GH_CD.lut'} <= set(out)
+    assert b'NAME=FLOOR' in out['aero.ini'] and b'LUT_GH_CD=aerokit_floor_GH_CD.lut' in out['aero.ini']
+    for a, b in zip(physics.balance(physics.CarAero.from_data(out)), physics.balance(car, wings)):
+        for key in ('drag_n', 'down_kg', 'front_kg', 'rear_kg'):
+            assert a[key] == pytest.approx(b[key], rel=3e-3, abs=0.1)
+
+
+def test_flat_floor_makes_little_downforce(car):
+    stock = at200(physics.balance(car))
+    down = lambda a: at200(physics.balance(car, physics.kit_wings(car, floor_kit(), {'floor': a})))['down_kg'] - stock['down_kg']
+    flat = down(floor_anchor(angle=0.0, fences=0))
+    assert 5 < flat < 0.3 * down(floor_anchor()), 'without a ramp to pull air through, the floor only takes the edge off the lift'
+
+
+# ---------------------------------------------------------------- splitter tunnels
+
+def test_tunnels_add_front_downforce(car):
+    tunnel = lambda **x: physics.tunnel_cl(dict(dict(tunnel_share=0.36, tunnel_rise=0.06, clearance=0.08), **x))
+    assert physics.tunnel_cl(None) == 0 and tunnel(tunnel_rise=0.0) == 0
+    assert 0.05 < tunnel() < 0.3, 'a useful share of the plain plate\'s 0.42, not a multiple of it'
+    assert tunnel(tunnel_rise=0.02) < tunnel() and tunnel(clearance=0.14) < tunnel() < tunnel(clearance=0.06)
+    assert tunnel(tunnel_share=0.2) < tunnel()
+    plain, = physics.kit_wings(car, Kit(), {'splitter': ANCHORS['splitter']})
+    a = ANCHORS['splitter']
+    cut, = physics.kit_wings(car, Kit(), {'splitter': Anchor(a.pos, a.span, a.chord, 0.0, dict(tunnel_share=0.36, tunnel_rise=0.06, clearance=0.08))})
+    assert np.array_equal(plain.cl, physics.SPLITTER_CL) and np.array_equal(plain.cd, physics.SPLITTER_CD)
+    assert (cut.cl[:, 1] - plain.cl[:, 1]) == pytest.approx(tunnel(), abs=1e-4) and (cut.cd[:, 1] > plain.cd[:, 1]).all()
+    stock = at200(physics.balance(car))
+    gain = lambda w: at200(physics.balance(car, [w]))['front_kg'] - stock['front_kg']
+    assert 1.1 * gain(plain) < gain(cut) < 2.0 * gain(plain)

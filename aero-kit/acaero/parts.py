@@ -1,4 +1,4 @@
-"""Generate the wing, splitter and canards for a car and place them on its body.
+"""Generate the wing, splitter, canards and floor for a car and place them on its body.
 
 Generators work in the car frame (see fit.py) on (pos, normal, uv, tri) chunks; the result is turned back
 into model space as PartMesh. Anything that depends only on the car is kept in CarFit.cache so that moving a
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .kit import Anchor, Kit, PartMesh
+from .kit import FLOOR_REARS, SPLITTER_UNDERSIDES, Anchor, Kit, PartMesh
 
 UV_PER_M = 80.0     # the carbon texture holds two weave repeats: 80 tiles/m is a 6 mm twill (3 mm tows)
 UP = np.array([0.0, 1.0, 0.0])
@@ -374,6 +374,78 @@ def nose_lip(fit):
     return fit.cache['lip']
 
 
+TUNNEL_LEN = 0.30   # a tunnel's ramp is at most this long, ending at the plate's back edge ahead of the wheel
+TUNNEL_MIN = 0.15   # and where the plate is too short for a ramp at least this long there is none
+
+
+WALL = 0.03         # surfaces closer together than this are one wall of the bumper, not a space inside it
+SHOWS = ((0.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.7071, 0.0, 0.7071))     # forward, outward, and between the two
+
+
+def tunnel_room(soup, x, z, top, cut):
+    """How far the plate may rise at (x, z): to just under the bumper, or with `cut` through the bumper's underside
+    skin to just under whatever closes the space inside it. None where nothing covers the plate from above."""
+    y, found = top, []
+    for _ in range(5):
+        hit = soup.cast((x, y + 1e-4, z), (0, 1, 0))
+        if hit is None:
+            break
+        y = float(hit[0][1])
+        found.append(y)
+    if not found:
+        return None
+    inside = next((h for h in found[1:] if h - found[0] > WALL), None) if cut else None
+    return (inside - 0.01 if inside is not None else found[0] - 0.006) - top
+
+
+def splitter_tunnels(fit, q, lead, foot_z, z_back, top):
+    """Where the plate ramps up into a tunnel ahead of each front wheel: (which columns of the plate, the z each
+    one's ramp starts at, the rise at the back edge), or (None, why not). A column only ramps where the bumper
+    covers it from above. With underside = 'tunnels' the rise is held to the room under that bumper. With 'cut'
+    the ramps go on up inside the bumper, as if its undertray were cut away: they are held to the space inside
+    it, and a column is left flat where the raised plate would not be walled in ahead and to the side."""
+    soup, x, cut = fit.soup, lead[:, 0], q.underside == 'cut'
+    kick = np.minimum(z_back + TUNNEL_LEN, foot_z - 0.02)       # behind the air dam, so the lip itself stays level
+    inner, outer = fit.half_track - 0.30, min(float(np.abs(x).max()) - 0.04, fit.half_track + 0.10)
+    cols = (np.abs(x) >= inner) & (np.abs(x) <= outer) & (kick - z_back >= TUNNEL_MIN)
+    room, shares = np.full(len(x), np.inf), (1.0, 0.75, 0.5, 0.25)          # of the full rise, from the exit forward
+    at = lambda i, share: z_back + (1 - share) * (kick[i] - z_back)
+    for i in np.flatnonzero(cols):
+        for share in shares:
+            r = tunnel_room(soup, x[i], at(i, share), top, cut)
+            if r is None:
+                cols[i] = False
+                break
+            room[i] = min(room[i], r / share)
+    cols &= cols[::-1]                                          # the outline is symmetric: so are the tunnels
+    room = np.minimum(room, room[::-1])
+    if cols.sum() < 4:
+        return None, 'no room under the bumper ahead of the front wheels for tunnels'
+    want = float(q.tunnel_rise)
+    if cut:
+        # the space inside a bumper is uneven: give up the cramped half of the width where that buys more height
+        # than it costs in width
+        roomy = cols & (room >= min(want, float(np.median(room[cols]))))
+        if roomy.sum() * min(want, float(room[roomy].min())) > cols.sum() * min(want, float(room[cols].min())):
+            cols = roomy
+        rise = min(want, float(room[cols].min()))
+        # not tested at the exit itself: that opens into the wheel arch, as a tunnel's exit does
+        for i in np.flatnonzero(cols & (x >= 0)):
+            for share in (0.8, 0.5):
+                o = (x[i], top + rise * share, at(i, share))
+                skin = soup.cast((o[0], top + 1e-4, o[2]), (0, 1, 0))       # below it the air dam hides the plate
+                if skin is not None and o[1] > skin[0][1] and any(soup.cast(o, d) is None for d in SHOWS):
+                    cols[i] = cols[len(x) - 1 - i] = False
+                    break
+        if cols.sum() < 4:
+            return None, 'the tunnels would show outside the bumper: use the ones held under it'
+    rise = min(want, float(room[cols].min()))
+    if rise < 0.01:
+        return None, 'the bumper sits too close above the splitter for tunnels: lower the splitter'
+    held = 'the space inside the bumper' if cut else 'the bumper above them'
+    return (cols, kick, rise), (f'the tunnels are held to {rise * 100:.1f} cm by {held}' if rise < want - 1e-3 else None)
+
+
 def build_splitter(fit, q, log):
     soup = fit.soup
     front_z = float(soup.hi[:, 2].max())
@@ -397,12 +469,25 @@ def build_splitter(fit, q, log):
     y0 = y_lip - q.thickness / 2 - q.drop
     if y0 - q.thickness / 2 < fit.ground_y + 0.01:
         raise FitError('the splitter would touch the ground: raise it')
-    rows = [np.stack([lead[:, 0], np.full(len(lead), y0), lead[:, 1] * (1 - f) + z_back * f], 1) for f in (0, .5, 1)]
+    top = y0 + q.thickness / 2
+    foot = out_xy - nrm * q.skirt_inset
+    assert q.underside in SPLITTER_UNDERSIDES, f'the splitter\'s underside is {q.underside!r}: it must be one of {", ".join(SPLITTER_UNDERSIDES)}'
+    tunnels, extra = None, None
+    if q.underside != 'plain':
+        tunnels, note = splitter_tunnels(fit, q, lead, foot[:, 1], z_back, top)
+        if note:
+            log.setdefault('warnings', []).append(note)
+    rows = []
+    for f in ((0, .5, 1) if tunnels is None else np.linspace(0, 1, 13)):
+        z = lead[:, 1] * (1 - f) + z_back * f
+        y = np.full(len(lead), y0)
+        if tunnels is not None:
+            cols, kick, rise = tunnels
+            y[cols] += rise * np.clip((kick[cols] - z[cols]) / (kick[cols] - z_back), 0, 1)
+        rows.append(np.stack([lead[:, 0], y, z], 1))
     chunks = thick_surface(np.stack(rows), q.thickness, normal=UP)
     # a flat plate never mates with a curved chin, so the daylight is closed with an air-dam skirt that runs
     # just behind the lip and reaches up into the bumper; openings such as grilles are bridged
-    top = y0 + q.thickness / 2
-    foot = out_xy - nrm * q.skirt_inset
     gaps = np.full(len(foot), np.nan)
     for i, (x, z) in enumerate(foot):
         h = soup.cast((x, top + 1e-4, z), (0, 1, 0))
@@ -426,7 +511,12 @@ def build_splitter(fit, q, log):
     area = abs(float((x[:-1] * z[1:] - x[1:] * z[:-1]).sum())) / 2
     span = float(np.ptp(x))
     zc = z_back + float((np.abs(np.diff(x)) * (z[:-1] + z[1:]) ** 2 / 8).sum()) / max(area, 1e-9)
-    return chunks, Anchor((0.0, float(y0), zc), span, area / max(span, 1e-9), 0.0)
+    if tunnels is not None:
+        cols, kick, rise = tunnels
+        width = float(np.abs(np.gradient(x))[cols].sum())       # both tunnels together
+        log.update(tunnel_rise=rise, tunnel_width_each=width / 2, tunnel_len_max=float((kick[cols] - z_back).max()))
+        extra = dict(tunnel_share=width / max(span, 1e-9), tunnel_rise=rise, clearance=float(y0 - q.thickness / 2 - fit.ground_y))
+    return chunks, Anchor((0.0, float(y0), zc), span, area / max(span, 1e-9), 0.0, extra)
 
 
 # ------------------------------------------------------------------ canards
@@ -562,7 +652,139 @@ def build_canards(fit, q, log):
 
 # ------------------------------------------------------------------ public
 
-BUILDERS = dict(wing=build_wing, splitter=build_splitter, canards=build_canards)
+# ------------------------------------------------------------------ floor and diffuser
+
+ROW = 0.05          # spacing of the belly scan and of the floor's rows along the car
+BELLY_BAND = 0.10   # belly within this of its lowest point counts as floor; higher is a wheel well or the tail
+FENCE_T = 0.004
+
+
+def underside(fit):
+    """The car's belly seen from the road: (z of each row, x of each column, height), the lower of the left and
+    right sides and nan where either has no body above it."""
+    if 'belly' not in fit.cache:
+        soup = fit.soup
+        zs = np.arange(soup.lo[:, 2].min() + 0.01, soup.hi[:, 2].max(), ROW)
+        xs = np.arange(0.0, float(np.abs(soup.T[:, :, 0]).max()) + 0.02, 0.02)
+        H = np.full((len(zs), len(xs)), np.nan)
+        for i, z in enumerate(zs):
+            for j, x in enumerate(xs):
+                hits = [soup.cast((s * x, fit.ground_y - 0.5, z), (0, 1, 0)) for s in ((1, -1) if j else (1,))]
+                if all(hits):
+                    H[i, j] = min(h[0][1] for h in hits)
+        fit.cache['belly'] = zs, xs, H
+    return fit.cache['belly']
+
+
+FLAT_COVER = 0.15   # a floor with no diffuser ends where the body above it rises more than this clear of the plate:
+FLAT_SHORT = 0.03   # past that it would be a shelf sticking out under the bumper. Never closer to the tail than this
+
+
+def build_floor(fit, q, log):
+    """A flat plate under the car from behind the front tyres' leading edge to the tail, as wide as the belly
+    (narrower between the wheels), with its last `diffuser_len` ramped up and fenced. With rear = 'flat' there
+    is no ramp: the plate stays level and ends where the body above it lifts away, and the kick is simply where
+    it has cleared the rear tyres.
+
+    The anchor sits on the centreline at the kick, where the ramp starts, at the height of the plate's
+    underside. Its extra: floor_area and ramp_area (plan, m2), floor_len and ramp_len, fed (the share of the
+    floor's width that the diffuser draws on), fences, clearance (underside to road) and front_sign.
+    """
+    soup = fit.soup
+    zs, xs, H = underside(fit)
+    between = (zs > fit.rear_axle_z) & (zs < fit.front_axle_z)
+    belly = H[np.ix_(between, xs < fit.half_track)]
+    if not between.any() or np.isnan(belly).mean() > 0.5:
+        raise FitError('no underside found between the axles to hang a floor from')
+    y_low = float(np.nanpercentile(belly, 1))                   # a stray low vertex does not drag the whole floor down
+    top = y_low - 0.004 - q.drop
+    bottom = top - q.thickness
+    if bottom < fit.ground_y + 0.04:
+        raise FitError('the floor would be closer than 4 cm to the road: raise it')
+    z_front = fit.front_axle_z + fit.tyre_r + 0.03              # where the deepest splitter ends
+    assert q.rear in FLOOR_REARS, f'the floor\'s rear is {q.rear!r}: it must be one of {", ".join(FLOOR_REARS)}'
+    ramped = q.rear == 'diffuser'
+
+    # how far out the belly reaches at each row: to the sill, or to a wheel well
+    low = H <= y_low + BELLY_BAND
+    reach = np.zeros(len(zs))
+    for i in range(len(zs)):
+        gap = 0
+        for j in range(len(xs)):
+            gap = 0 if low[i, j] else gap + 1
+            if gap == 0:
+                reach[i] = xs[j]
+            elif gap >= 3:
+                break
+    k = int(np.ceil(0.08 / ROW))                                # keep clear of a wheel well a row early
+    reach = np.array([reach[max(i - k, 0):i + k + 1].min() for i in range(len(zs))])
+    reach = smooth(reach, zs, 0.03) - q.inset
+    wells = np.abs(zs - fit.rear_axle_z) <= fit.tyre_r
+    ramp_half = float(reach[wells].min()) * (min(max(q.width, 0.2), 1.0) if ramped else 1.0)
+    if ramp_half < 0.15:
+        raise FitError('no room between the rear wheels for the floor')
+
+    tail_z = float(soup.lo[:, 2].min())
+    if ramped:
+        z_exit, ramp_len = tail_z - q.overhang, float(q.diffuser_len)
+    else:
+        middle = H[:, xs <= ramp_half]
+        seen = np.isfinite(middle).any(1)
+        covered = np.zeros(len(zs), bool)
+        covered[seen] = np.nanmedian(middle[seen], axis=1) <= top + FLAT_COVER
+        behind = covered & (zs < fit.rear_axle_z)
+        z_exit = max(float(zs[behind].min()) if behind.any() else fit.rear_axle_z - fit.tyre_r, tail_z + FLAT_SHORT)
+        ramp_len = max(fit.rear_axle_z - fit.tyre_r - z_exit, 0.1)
+    z_kick = z_exit + ramp_len
+    if z_kick > z_front - 0.5:
+        raise FitError('the diffuser is as long as the car: shorten it')
+
+    # the ramp may not rise into whatever hangs under the tail: silencer, bumper, exhaust tips
+    angle, warnings = (max(float(q.diffuser_angle), 0.0) if ramped else 0.0), []
+    under = (zs < z_kick - 0.08) & (zs > z_exit)
+    if under.any() and angle > 0:
+        room = H[np.ix_(under, xs <= ramp_half)] - 0.008 - top
+        if np.isfinite(room).any():
+            limit = float(np.degrees(np.arctan(np.nanmin(room / (z_kick - zs[under])[:, None]))))
+            if limit < angle:
+                angle = max(round(limit - 0.05, 1), 0.0)
+                warnings.append(f'the diffuser is held to {angle:g} degrees by the bodywork above it' if angle > 0 else
+                                'the bodywork under the tail leaves no room for a ramp: the floor is flat to the tail')
+    t = np.tan(np.radians(angle))
+
+    zr = np.r_[np.linspace(z_front, z_kick, max(2, int(np.ceil((z_front - z_kick) / ROW)) + 1)),
+               np.linspace(z_kick, z_exit, max(2, int(np.ceil(ramp_len / ROW)) + 1))[1:]]
+    half = np.where(zr >= z_kick, np.minimum(np.interp(zr, zs, reach), ramp_half + (zr - z_kick)), ramp_half)
+    half = np.maximum(half, min(ramp_half, 0.2))                # a hole in the belly does not pinch the plate to nothing
+    y = top - q.thickness / 2 + np.maximum(z_kick - zr, 0) * t
+    u = np.linspace(-1, 1, 9)
+    chunks = thick_surface(np.stack([np.stack([u * w, np.full(9, yy), np.full(9, z)], 1) for w, yy, z in zip(half, y, zr)]),
+                           q.thickness)
+    fences = int(q.strakes) if angle > 0.5 else 0
+    if fences:
+        zz = np.linspace(z_kick, z_exit, 8)
+        roof = bottom + (z_kick - zz) * t + 0.002               # just into the ramp, so no daylight shows between them
+        for x in (np.linspace(-ramp_half, ramp_half, fences) * (1 - FENCE_T / ramp_half) if fences > 1 else [0.0]):
+            side = np.stack([np.stack([np.full(8, x), roof, zz], 1), np.stack([np.full(8, x), np.full(8, bottom), zz], 1)])
+            chunks += thick_surface(side, FENCE_T, normal=(1.0, 0.0, 0.0))
+
+    strip = (half[:-1] + half[1:]) * -np.diff(zr)               # plan area between neighbouring rows
+    ahead = zr[1:] >= z_kick - 1e-9
+    floor_area, ramp_area = float(strip[ahead].sum()), float(strip[~ahead].sum())
+    length, floor_len = z_front - z_exit, z_front - z_kick
+    log.update(belly_low_y=y_low, plate_top_y=top, ground_clearance=bottom - fit.ground_y, z_front=z_front, z_kick=z_kick,
+               z_exit=z_exit, diffuser_half_width=ramp_half, floor_half_width_max=float(half.max()),
+               diffuser_angle=angle, exit_height=float(bottom + ramp_len * t - fit.ground_y),
+               floor_area=floor_area, ramp_area=ramp_area, fences=fences)
+    if warnings:
+        log['warnings'] = warnings
+    extra = dict(floor_area=floor_area, ramp_area=ramp_area, floor_len=float(floor_len), ramp_len=ramp_len,
+                 fed=min(1.0, 2 * ramp_half / (floor_area / floor_len)), fences=fences,
+                 clearance=float(bottom - fit.ground_y), front_sign=float(fit.front_sign))
+    return chunks, Anchor((0.0, float(bottom), float(z_kick)), (floor_area + ramp_area) / length, float(length), angle, extra)
+
+
+BUILDERS = dict(wing=build_wing, splitter=build_splitter, canards=build_canards, floor=build_floor)
 
 
 def generate_part(fit, kit: Kit, kind):
@@ -589,7 +811,8 @@ def generate_part(fit, kit: Kit, kind):
                                (np.concatenate(nrm) * rot).astype('f4'), np.concatenate(uv).astype('f4'),
                                np.concatenate(tri).astype(np.uint32).ravel()))
     out.problems += [f'{kind}: {w}' for w in log.get('warnings', [])]
-    out.anchors[kind] = Anchor(tuple(float(v) for v in np.array(anchor.pos) * rot), anchor.span, anchor.chord, anchor.angle)
+    out.anchors[kind] = Anchor(tuple(float(v) for v in np.array(anchor.pos) * rot), anchor.span, anchor.chord, anchor.angle,
+                               anchor.extra)
     return out
 
 
