@@ -1,4 +1,4 @@
-"""Generate the wing, splitter and canards for a car and place them on its body.
+"""Generate the wing, splitter, canards and floor for a car and place them on its body.
 
 Generators work in the car frame (see fit.py) on (pos, normal, uv, tri) chunks; the result is turned back
 into model space as PartMesh. Anything that depends only on the car is kept in CarFit.cache so that moving a
@@ -562,7 +562,120 @@ def build_canards(fit, q, log):
 
 # ------------------------------------------------------------------ public
 
-BUILDERS = dict(wing=build_wing, splitter=build_splitter, canards=build_canards)
+# ------------------------------------------------------------------ floor and diffuser
+
+ROW = 0.05          # spacing of the belly scan and of the floor's rows along the car
+BELLY_BAND = 0.10   # belly within this of its lowest point counts as floor; higher is a wheel well or the tail
+FENCE_T = 0.004
+
+
+def underside(fit):
+    """The car's belly seen from the road: (z of each row, x of each column, height), the lower of the left and
+    right sides and nan where either has no body above it."""
+    if 'belly' not in fit.cache:
+        soup = fit.soup
+        zs = np.arange(soup.lo[:, 2].min() + 0.01, soup.hi[:, 2].max(), ROW)
+        xs = np.arange(0.0, float(np.abs(soup.T[:, :, 0]).max()) + 0.02, 0.02)
+        H = np.full((len(zs), len(xs)), np.nan)
+        for i, z in enumerate(zs):
+            for j, x in enumerate(xs):
+                hits = [soup.cast((s * x, fit.ground_y - 0.5, z), (0, 1, 0)) for s in ((1, -1) if j else (1,))]
+                if all(hits):
+                    H[i, j] = min(h[0][1] for h in hits)
+        fit.cache['belly'] = zs, xs, H
+    return fit.cache['belly']
+
+
+def build_floor(fit, q, log):
+    """A flat plate under the car from behind the front tyres' leading edge to the tail, as wide as the belly
+    (narrower between the wheels), with its last `diffuser_len` ramped up and fenced.
+
+    The anchor sits on the centreline at the kick, where the ramp starts, at the height of the plate's
+    underside. Its extra: floor_area and ramp_area (plan, m2), floor_len and ramp_len, fed (the share of the
+    floor's width that the diffuser draws on), fences, clearance (underside to road) and front_sign.
+    """
+    soup = fit.soup
+    zs, xs, H = underside(fit)
+    between = (zs > fit.rear_axle_z) & (zs < fit.front_axle_z)
+    belly = H[np.ix_(between, xs < fit.half_track)]
+    if not between.any() or np.isnan(belly).mean() > 0.5:
+        raise FitError('no underside found between the axles to hang a floor from')
+    y_low = float(np.nanpercentile(belly, 1))                   # a stray low vertex does not drag the whole floor down
+    top = y_low - 0.004 - q.drop
+    bottom = top - q.thickness
+    if bottom < fit.ground_y + 0.04:
+        raise FitError('the floor would be closer than 4 cm to the road: raise it')
+    z_front = fit.front_axle_z + fit.tyre_r + 0.03              # where the deepest splitter ends
+    z_exit = float(soup.lo[:, 2].min()) - q.overhang
+    z_kick = z_exit + q.diffuser_len
+    if z_kick > z_front - 0.5:
+        raise FitError('the diffuser is as long as the car: shorten it')
+
+    # how far out the belly reaches at each row: to the sill, or to a wheel well
+    low = H <= y_low + BELLY_BAND
+    reach = np.zeros(len(zs))
+    for i in range(len(zs)):
+        gap = 0
+        for j in range(len(xs)):
+            gap = 0 if low[i, j] else gap + 1
+            if gap == 0:
+                reach[i] = xs[j]
+            elif gap >= 3:
+                break
+    k = int(np.ceil(0.08 / ROW))                                # keep clear of a wheel well a row early
+    reach = np.array([reach[max(i - k, 0):i + k + 1].min() for i in range(len(zs))])
+    reach = smooth(reach, zs, 0.03) - q.inset
+    wells = np.abs(zs - fit.rear_axle_z) <= fit.tyre_r
+    ramp_half = float(reach[wells].min()) * min(max(q.width, 0.2), 1.0)
+    if ramp_half < 0.15:
+        raise FitError('no room between the rear wheels for a diffuser')
+
+    # the ramp may not rise into whatever hangs under the tail: silencer, bumper, exhaust tips
+    angle, warnings = max(float(q.diffuser_angle), 0.0), []
+    under = (zs < z_kick - 0.08) & (zs > z_exit)
+    if under.any() and angle > 0:
+        room = H[np.ix_(under, xs <= ramp_half)] - 0.008 - top
+        if np.isfinite(room).any():
+            limit = float(np.degrees(np.arctan(np.nanmin(room / (z_kick - zs[under])[:, None]))))
+            if limit < angle:
+                angle = max(round(limit - 0.05, 1), 0.0)
+                warnings.append(f'the diffuser is held to {angle:g} degrees by the bodywork above it' if angle > 0 else
+                                'the bodywork under the tail leaves no room for a ramp: the floor is flat to the tail')
+    t = np.tan(np.radians(angle))
+
+    zr = np.r_[np.linspace(z_front, z_kick, max(2, int(np.ceil((z_front - z_kick) / ROW)) + 1)),
+               np.linspace(z_kick, z_exit, max(2, int(np.ceil(q.diffuser_len / ROW)) + 1))[1:]]
+    half = np.where(zr >= z_kick, np.minimum(np.interp(zr, zs, reach), ramp_half + (zr - z_kick)), ramp_half)
+    half = np.maximum(half, min(ramp_half, 0.2))                # a hole in the belly does not pinch the plate to nothing
+    y = top - q.thickness / 2 + np.maximum(z_kick - zr, 0) * t
+    u = np.linspace(-1, 1, 9)
+    chunks = thick_surface(np.stack([np.stack([u * w, np.full(9, yy), np.full(9, z)], 1) for w, yy, z in zip(half, y, zr)]),
+                           q.thickness)
+    fences = int(q.strakes) if angle > 0.5 else 0
+    if fences:
+        zz = np.linspace(z_kick, z_exit, 8)
+        roof = bottom + (z_kick - zz) * t + 0.002               # just into the ramp, so no daylight shows between them
+        for x in (np.linspace(-ramp_half, ramp_half, fences) * (1 - FENCE_T / ramp_half) if fences > 1 else [0.0]):
+            side = np.stack([np.stack([np.full(8, x), roof, zz], 1), np.stack([np.full(8, x), np.full(8, bottom), zz], 1)])
+            chunks += thick_surface(side, FENCE_T, normal=(1.0, 0.0, 0.0))
+
+    strip = (half[:-1] + half[1:]) * -np.diff(zr)               # plan area between neighbouring rows
+    ahead = zr[1:] >= z_kick - 1e-9
+    floor_area, ramp_area = float(strip[ahead].sum()), float(strip[~ahead].sum())
+    length, floor_len = z_front - z_exit, z_front - z_kick
+    log.update(belly_low_y=y_low, plate_top_y=top, ground_clearance=bottom - fit.ground_y, z_front=z_front, z_kick=z_kick,
+               z_exit=z_exit, diffuser_half_width=ramp_half, floor_half_width_max=float(half.max()),
+               diffuser_angle=angle, exit_height=float(bottom + q.diffuser_len * t - fit.ground_y),
+               floor_area=floor_area, ramp_area=ramp_area, fences=fences)
+    if warnings:
+        log['warnings'] = warnings
+    extra = dict(floor_area=floor_area, ramp_area=ramp_area, floor_len=float(floor_len), ramp_len=float(q.diffuser_len),
+                 fed=min(1.0, 2 * ramp_half / (floor_area / floor_len)), fences=fences,
+                 clearance=float(bottom - fit.ground_y), front_sign=float(fit.front_sign))
+    return chunks, Anchor((0.0, float(bottom), float(z_kick)), (floor_area + ramp_area) / length, float(length), angle, extra)
+
+
+BUILDERS = dict(wing=build_wing, splitter=build_splitter, canards=build_canards, floor=build_floor)
 
 
 def generate_part(fit, kit: Kit, kind):
@@ -589,7 +702,8 @@ def generate_part(fit, kit: Kit, kind):
                                (np.concatenate(nrm) * rot).astype('f4'), np.concatenate(uv).astype('f4'),
                                np.concatenate(tri).astype(np.uint32).ravel()))
     out.problems += [f'{kind}: {w}' for w in log.get('warnings', [])]
-    out.anchors[kind] = Anchor(tuple(float(v) for v in np.array(anchor.pos) * rot), anchor.span, anchor.chord, anchor.angle)
+    out.anchors[kind] = Anchor(tuple(float(v) for v in np.array(anchor.pos) * rot), anchor.span, anchor.chord, anchor.angle,
+                               anchor.extra)
     return out
 
 

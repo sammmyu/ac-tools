@@ -36,7 +36,7 @@ from .parts import Parts, generate_part
 
 TEST_CAR = ac_root() / 'content' / 'cars' / 'bmw_m3_e92_s1'
 SW_DLL = Path(PySide6.__file__).parent / 'opengl32sw.dll'       # the Mesa software renderer Qt ships
-KINDS = ('wing', 'splitter', 'canards')
+KINDS = ('wing', 'splitter', 'canards', 'floor')
 LOAD, SAVE = 'Load settings…', 'Save settings…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
 APPLY, REMOVE = 'Modify this car', 'Undo modification'
@@ -77,6 +77,10 @@ SPEC = {
     'canards': ('Canards', [
         ('count', 'Per side', 1, 3, 'n'), ('length', 'Length', 0.15, 0.45, 'cm'), ('width', 'Width', 0.05, 0.18, 'cm'),
         ('rise', 'Rise', 0, 30, 'deg'), ('curl', 'Curl', 0, 0.8, '')]),
+    'floor': ('Floor and diffuser', [
+        ('diffuser_len', 'Diffuser length', 0.30, 1.20, 'cm'), ('diffuser_angle', 'Diffuser angle', 0, 18, 'deg'),
+        ('width', 'Diffuser width', 0.40, 1.00, 'pct'), ('strakes', 'Fences', 0, 7, 'n'),
+        ('overhang', 'Past the tail', 0.0, 0.15, 'cm'), ('drop', 'Lowered by', -0.02, 0.06, 'cm')]),
 }
 # settings that only mean something while another one has a certain value
 NEEDS = {('wing', 'flap_chord'): lambda w: w.elements == 2, ('wing', 'flap_angle'): lambda w: w.elements == 2,
@@ -860,6 +864,11 @@ class SelfTest(QtCore.QObject):
             expect(usable('flap_chord', 'endplate_h') == [True, False], 'greying out is wrong after a reload')
             pick('endplate', 'swept')                            # what gets built in the next step
 
+        def floor_held():                                        # a ramp steeper than the tail allows, and it says so
+            p, w = win.car.parts['floor'], win.warns['floor']
+            expect(p.meshes and p.problems and not w.isHidden() and 'held to' in w.text(),
+                   f'a diffuser too steep for the car was not held back with a reason shown: {p.problems}')
+
         self.steps = [
             ('00_open', lambda: None),
             ('01_wing_tall_wide_steep', lambda: put('wing', span=1.8, height=0.45, angle=16)),
@@ -877,8 +886,11 @@ class SelfTest(QtCore.QObject):
               for i, e in enumerate(e for e in ENDPLATES if e not in ('rect', 'none'))),
             ('13_endplate_none', no_endplates),
             ('14_kit_reloaded_swept', round_trip),
-            ('15_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
-            ('16_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
+            ('15_floor_on', lambda: (cam(200, 3, 5.0), g['floor'].setChecked(True))),
+            ('16_diffuser_too_steep', lambda: put('floor', diffuser_angle=18, diffuser_len=1.0)),
+            ('17_diffuser_six_fences', lambda: (floor_held(), put('floor', diffuser_angle=8, diffuser_len=0.8, strakes=6))),
+            ('18_built', lambda: (cam(215, 18, 6.5), win.buttons[BUILD].click())),
+            ('19_settings_scrolled_down', lambda: win.scroll.verticalScrollBar().setValue(win.scroll.verticalScrollBar().maximum())),
         ]
         self.timer = QtCore.QTimer(self, interval=100, timeout=self.tick)
         self.timer.start()

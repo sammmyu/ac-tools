@@ -21,9 +21,16 @@ def fit(main):
     return FIT.analyse(main)
 
 
+def full_kit():
+    """Every part switched on: the floor is off in a plain Kit()."""
+    kit = Kit()
+    kit.floor.enabled = True
+    return kit
+
+
 @pytest.fixture(scope='module')
 def built(fit):
-    return P.generate(fit, Kit())
+    return P.generate(fit, full_kit())
 
 
 def by_kind(parts):
@@ -57,7 +64,13 @@ def test_grid_cast_matches_brute_force(fit):
             assert np.allclose(fast[0], slow[0], atol=1e-9)
 
 
-def test_default_kit_places_everything(built):
+def test_default_kit_has_no_floor(fit):
+    r = P.generate(fit, Kit())
+    assert [m.kind for m in r.meshes] == ['wing', 'splitter', 'canards'] == list(r.anchors) and r.problems == []
+    assert Kit.from_dict({'wing': {'span': 1.2}}).floor.enabled is False, 'a kit file from before the floor existed'
+
+
+def test_full_kit_places_everything(built):
     assert built.problems == []
     assert [m.kind for m in built.meshes] == list(Kit.PARTS) == list(built.anchors)
     for m in built.meshes:
@@ -123,7 +136,7 @@ def test_meshes_are_symmetric_closed_and_outward(built):
 
 def test_disabling_a_part(fit):
     for off in Kit.PARTS:
-        kit = Kit()
+        kit = full_kit()
         getattr(kit, off).enabled = False
         r = P.generate(fit, kit)
         want = [k for k in Kit.PARTS if k != off]
@@ -133,7 +146,7 @@ def test_disabling_a_part(fit):
 
 def test_generate_part_equals_generate(fit, built):
     for kind, whole in by_kind(built).items():
-        one = P.generate_part(fit, Kit(), kind)
+        one = P.generate_part(fit, full_kit(), kind)
         assert list(one.anchors) == [kind] and np.array_equal(one.meshes[0].pos, whole.pos)
 
 
@@ -152,8 +165,8 @@ def test_settings_move_the_parts(fit, built):
 
 
 def test_fit_failures_are_reported_not_raised(fit):
-    kit = Kit()
-    kit.wing.upright_spacing, kit.splitter.drop, kit.canards.heights = 3.0, 0.5, [1.3]
+    kit = full_kit()
+    kit.wing.upright_spacing, kit.splitter.drop, kit.canards.heights, kit.floor.drop = 3.0, 0.5, [1.3], 0.5
     r = P.generate(fit, kit)
     assert r.meshes == [] and r.anchors == {}
     assert [p.split(':')[0] for p in r.problems] == list(Kit.PARTS)
@@ -241,6 +254,8 @@ def test_defaults_are_pinned(built, car_dir):
             'splitter': (2180, 2392, 7282860, [0.0, 359.7672, 4592.3604], [-0.8567, 0.143, 1.862], [0.8567, 0.2496, 2.3775], [165987.57, 16414.52]),
             'canards': (672, 848, 829320, [0.0, 331.5974, 1364.3707], [-0.9367, 0.3942, 1.8623], [0.9367, 0.6085, 2.1695], [7812.04, 1504.29])}
     for kind, m in by_kind(built).items():
+        if kind not in want:        # parts added since: they have tests of their own
+            continue
         verts, tris, idx_sum, pos_sum, lo, hi, uv_sum = want[kind]
         assert (len(m.pos), len(m.idx) // 3, int(m.idx.astype('i8').sum())) == (verts, tris, idx_sum), kind
         assert m.pos.astype('f8').sum(0) == pytest.approx(pos_sum, abs=2e-3), kind
@@ -449,3 +464,93 @@ def test_wing_rebuild_stays_quick(fit):
     for i in range(10):
         wing(fit, mount='swan', elements=2, endplate='swept', height=0.26 + 0.01 * i, mount_offset=-0.01 * i)
     assert (time.perf_counter() - t) / 10 < 0.015
+
+
+# ------------------------------------------------------------------ floor and diffuser
+
+def floor_only(**settings):
+    kit = Kit()
+    kit.wing.enabled = kit.splitter.enabled = kit.canards.enabled = False
+    kit.floor.enabled = True
+    for k, v in settings.items():
+        setattr(kit.floor, k, v)
+    return kit
+
+
+def clear_of_the_body(fit, mesh, tol=0.004):
+    """No sampled vertex of the part is inside the bodywork above it."""
+    p = mesh.pos.astype('f8') * fit.rot
+    for x, y, z in p[::17]:
+        hit = fit.soup.cast((x, fit.ground_y - 0.5, z), (0, 1, 0))
+        if hit and hit[0][1] < y - tol:
+            return False
+    return True
+
+
+def test_floor_hangs_under_the_belly(fit, built):
+    q, log, a = Kit().floor, built.log['floor'], built.anchors['floor']
+    p = by_kind(built)['floor'].pos.astype('f8') * fit.rot
+    tail = fit.soup.lo[:, 2].min()
+    assert p[:, 2].max() == pytest.approx(fit.front_axle_z + fit.tyre_r + 0.03, abs=0.01), 'starts where a deep splitter ends'
+    assert p[:, 2].min() == pytest.approx(tail - q.overhang, abs=0.01)
+    assert p[:, 1].min() - fit.ground_y == pytest.approx(log['ground_clearance'], abs=1e-3) and log['ground_clearance'] > 0.05
+    flat = p[p[:, 2] > log['z_kick'] + 0.01]
+    assert np.ptp(flat[:, 1]) == pytest.approx(q.thickness, abs=1e-3), 'level ahead of the kick'
+    assert flat[:, 1].max() < log['belly_low_y'], 'under the lowest of the belly'
+    assert clear_of_the_body(fit, by_kind(built)['floor'])
+    assert np.abs(p[:, 0]).max() == pytest.approx(log['floor_half_width_max'], abs=1e-3) and 0.5 < log['floor_half_width_max'] < 1.0
+    rear = p[np.abs(p[:, 2] - fit.rear_axle_z) < 0.1]
+    assert np.abs(rear[:, 0]).max() < fit.half_track - 0.1, 'narrow enough to pass between the rear tyres'
+    front = p[np.abs(p[:, 2] - fit.front_axle_z) < 0.1]
+    assert np.abs(front[:, 0]).max() < fit.half_track - 0.1, 'and between the front ones'
+    x = a.extra
+    assert a.pos == pytest.approx((0, log['plate_top_y'] - q.thickness, log['z_kick'] * fit.front_sign))
+    assert a.span * a.chord == pytest.approx(x['floor_area'] + x['ramp_area']) and 2.5 < x['floor_area'] < 6 and 0.3 < x['ramp_area'] < 1.2
+    assert x['ramp_len'] == q.diffuser_len and x['clearance'] == pytest.approx(log['ground_clearance']) and 0.4 < x['fed'] <= 1
+
+
+def test_diffuser_rises_behind_the_kick(fit, built):
+    q, log, a = Kit().floor, built.log['floor'], built.anchors['floor']
+    p = by_kind(built)['floor'].pos.astype('f8') * fit.rot
+    assert 0 < a.angle <= q.diffuser_angle and log['fences'] == q.strakes
+    rise = q.diffuser_len * np.tan(np.radians(a.angle))
+    assert p[:, 1].max() - p[:, 1].min() == pytest.approx(rise + q.thickness, abs=0.006)
+    assert log['exit_height'] == pytest.approx(log['ground_clearance'] + rise, abs=1e-6)
+    exit_ = p[p[:, 2] < p[:, 2].min() + 2e-3]
+    fence_x = np.abs(exit_[exit_[:, 1] < p[:, 1].min() + 0.01][:, 0])
+    assert len(np.unique(fence_x.round(1))) == q.strakes // 2, 'fences reach down to floor level at the exit, evenly spread'
+    assert fence_x.max() == pytest.approx(log['diffuser_half_width'], abs=0.005), 'the outer two are the ramp\'s walls'
+
+
+def test_a_steep_diffuser_is_held_back_by_the_body(fit):
+    r = P.generate(fit, floor_only(diffuser_angle=18.0, diffuser_len=1.0))
+    a = r.anchors['floor']
+    assert a.angle < 18 and clear_of_the_body(fit, r.meshes[0])
+    assert len(r.problems) == 1 and f'held to {a.angle:g} degrees' in r.problems[0]
+    free = P.generate(fit, floor_only(diffuser_angle=3.0))
+    assert free.anchors['floor'].angle == 3.0 and free.problems == []
+
+
+def test_floor_settings(fit, built):
+    base = by_kind(built)['floor']
+    narrow = P.generate(fit, floor_only(width=0.5))
+    assert narrow.log['floor']['diffuser_half_width'] == pytest.approx(built.log['floor']['diffuser_half_width'] / 2, abs=1e-6)
+    assert narrow.anchors['floor'].extra['fed'] < built.anchors['floor'].extra['fed']
+    bare = P.generate(fit, floor_only(strakes=0))
+    assert len(bare.meshes[0].pos) < len(base.pos) and bare.anchors['floor'].extra['fences'] == 0
+    flat = P.generate(fit, floor_only(diffuser_angle=0.0))
+    assert np.ptp(flat.meshes[0].pos[:, 1]) == pytest.approx(Kit().floor.thickness, abs=1e-4) and flat.log['floor']['fences'] == 0
+    low = P.generate(fit, floor_only(drop=0.03))
+    assert low.meshes[0].pos[:, 1].min() - base.pos[:, 1].min() == pytest.approx(-0.03, abs=1e-4)
+    long_ = P.generate(fit, floor_only(overhang=0.12))
+    assert long_.meshes[0].pos[:, 2].min() * fit.front_sign - (base.pos[:, 2] * fit.front_sign).min() == pytest.approx(-0.10, abs=1e-3)
+    for bad, why in ((dict(drop=0.5), 'closer than 4 cm'), (dict(diffuser_len=4.5), 'as long as the car')):
+        r = P.generate(fit, floor_only(**bad))
+        assert r.meshes == [] and why in r.problems[0]
+
+
+def test_belly_scan_is_kept(fit):
+    P.generate(fit, floor_only())
+    t = time.perf_counter()
+    P.generate(fit, floor_only(diffuser_angle=5.0))
+    assert time.perf_counter() - t < 0.5, 'moving a slider must not rescan the underside'

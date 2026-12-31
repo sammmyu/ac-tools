@@ -16,7 +16,7 @@ from .acd import Data
 
 RHO = 1.2
 G = 9.81
-PARTS = {'wing': 'REAR_WING', 'splitter': 'SPLITTER', 'canards': 'CANARDS'}
+PARTS = {'wing': 'REAR_WING', 'splitter': 'SPLITTER', 'canards': 'CANARDS', 'floor': 'FLOOR'}
 
 
 @dataclass
@@ -175,6 +175,52 @@ SPLITTER_GH = np.array([(0, 0), (0.02, 0.6), (0.04, 1.15), (0.06, 1.10), (0.08, 
 CANARD_RISE = 14.0      # the rise angle the canard coefficients below are for; they scale with the kit's rise
 
 
+# The floor and its diffuser, as a duct: the ramp slows the air leaving under the car, so the air entering the
+# ramp (the throat) has to be faster and at lower pressure, and that suction reaches forward under the floor.
+BASE_CP = -0.15         # pressure coefficient behind the car, which the diffuser empties into
+RAMP_EFF = np.array([(0, 0.55), (10, 0.55), (13, 0.50), (18, 0.25), (25, 0.15)])   # ramp angle -> share of the ideal
+                        # pressure recovery it manages: steeper than about 13 degrees the flow leaves the ramp
+FLOOR_LEAK = 0.12       # share of the throat's suction the floor ahead holds on average at FLOOR_REF_H: the sides are
+FLOOR_REF_H = 0.11      # open, so air leaks in, less so the closer the floor is to the road
+RAMP_HOLD, RAMP_FENCE = 0.32, 0.03      # the same for the ramp with only its outer walls, and what each fence adds
+RAMP_BARE = 0.8         # a ramp without even its outer walls keeps this much of RAMP_HOLD
+CHOKE_H = 0.035         # closer to the road than this the gap starts to fill with slow air
+FLOOR_LOAD_AT = 0.45    # the floor's suction acts this share of its length ahead of the kick; the ramp's a third back
+FLOOR_SKIN, FLOOR_DRAG = 0.004, 0.05    # drag: skin friction per plan area, plus a share of the downforce
+FLOOR_HEIGHTS = (0.02, 0.035, 0.05, 0.065, 0.08, 0.10, 0.12, 0.15, 0.20, 0.30, 0.50)
+
+
+def floor_forces(h, angle, x):
+    """Downforce of the floor ahead of the kick and of the ramp, each as an area in m2 (force / dynamic pressure),
+    with the plate's underside h above the road. x is the floor anchor's extra, see parts.build_floor."""
+    h = max(float(h), 1e-3)
+    ratio = 1 + x['ramp_len'] * math.tan(math.radians(max(angle, 0.0))) / h      # exit height over throat height
+    recovery = float(np.interp(angle, RAMP_EFF[:, 0], RAMP_EFF[:, 1])) * min(1.0, 3.0 / ratio) * (1 - 1 / ratio ** 2)
+    throat = (recovery - BASE_CP) / (1 - recovery)              # suction at the kick, as a positive coefficient
+    choke = min(1.0, h / CHOKE_H)
+    leak = min(0.30, FLOOR_LEAK * math.sqrt(FLOOR_REF_H / h))
+    floor = x['floor_area'] * (0.4 + 0.6 * x['fed']) * leak * throat * choke
+    hold = RAMP_HOLD * (1.0 if x['fences'] >= 2 else RAMP_BARE) + RAMP_FENCE * min(max(x['fences'] - 2, 0), 5)
+    return floor, x['ramp_area'] * hold * (throat - BASE_CP) / 2 * choke
+
+
+def _floor_wing(car, a, w):
+    """The floor as one aero section. Its downforce depends on ground clearance far more than on anything else,
+    so that is what the game is given: flat angle tables, and a height table taken from floor_forces."""
+    x, area = a.extra, a.span * a.chord
+    floor, ramp = floor_forces(x['clearance'], a.angle, x)
+    cl = (floor + ramp) / area
+    cd = FLOOR_SKIN + FLOOR_DRAG * cl
+    heights = sorted({*FLOOR_HEIGHTS, round(x['clearance'], 3)})
+    gain = [sum(floor_forces(h, a.angle, x)) / (floor + ramp) for h in heights]
+    gh_cl = np.array([(0.0, 0.0)] + list(zip(heights, gain))).round(4)
+    gh_cd = np.array([(0.0, FLOOR_SKIN / cd)] + [(h, (FLOOR_SKIN + FLOOR_DRAG * cl * g) / cd) for h, g in zip(heights, gain)]).round(4)
+    ahead = (floor * FLOOR_LOAD_AT * x['floor_len'] - ramp * x['ramp_len'] / 3) / (floor + ramp)
+    w['pos'] = car.to_physics((a.pos[0], a.pos[1], a.pos[2] + x['front_sign'] * ahead))
+    flat = lambda c: np.array([(-4, c), (0, c), (4, c)]).round(5)
+    return WingDef(angle=0.0, cl=flat(cl), cd=flat(cd), gh_cl=gh_cl, gh_cd=gh_cd, yaw_cl_gain=-0.05, **w)
+
+
 def kit_wings(car, kit, anchors):
     """A WingDef for each enabled part of the kit that the fit produced an anchor for."""
     out = []
@@ -192,6 +238,8 @@ def kit_wings(car, kit, anchors):
                                setup=dict(NAME='Rear wing', MIN=lo, MAX=hi, STEP=1, HELP='HELP_REAR_WING')))
         elif kind == 'splitter':
             out.append(WingDef(angle=0.0, cl=SPLITTER_CL, cd=SPLITTER_CD, gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w))
+        elif kind == 'floor':
+            out.append(_floor_wing(car, a, w))
         else:
             # fixed parts: their tilt is built into the coefficients rather than given to the game as an angle
             f = min(max(kit.canards.rise, 0.0), 25.0) / CANARD_RISE
