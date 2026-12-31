@@ -42,7 +42,7 @@ Tests (they use the BMW from the game install and skip without it; the game is f
 | Editor button | Preview build, or Install as new car | Modify this car |
 | Command line | `--build`, with `--install` to put it in the game | `--build --in-place` |
 | Result | `<car>_aero`, nested under the original with an AERO badge | The car folder itself, same name |
-| Original car | Never modified | Changed; the replaced files are kept in `.acaero_backup` inside the folder |
+| Original car | Never modified | Changed; the replaced files are kept in `.actools_backup` inside the folder |
 | Car data | Written unpacked | Stays as it was: a packed `data.acd` is repacked, an unpacked folder stays unpacked |
 
 Use in place for a car that is already your own variant, such as an RHD conversion, so it does not become a third folder.
@@ -51,6 +51,8 @@ Use in place for a car that is already your own variant, such as an RHD conversi
 - Applying again, with the same or different settings, always starts from the backed-up originals, so kits never stack.
 - Opening a car that has a kit applied shows that kit's settings.
 - Undo modification in the editor, or `--revert` on the command line, restores every file and removes the backup.
+- The backup is shared with the other tools here that change a car in place. Each tool's changes are kept as its own layer, and the car is made again from the originals with every layer whenever one is changed or taken off. Undoing the kit then leaves the other tool's changes on the car, and the backup stays until the last one is off.
+- A car modified by an earlier version, with its backup in `.acaero_backup`, is picked up as it is.
 - A changed car no longer matches other people's copies online. Steam's "verify files" puts an official car back to stock; the leftover backup is then harmless, and applying or removing the kit still works.
 - Rebuilding a car with the tool that generated it (for example re-running the RHD converter with `--install`) replaces the folder and the kit with it.
 

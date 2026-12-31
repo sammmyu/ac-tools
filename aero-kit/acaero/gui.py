@@ -762,12 +762,18 @@ class Window(QtWidgets.QMainWindow):
             self.say(f'kit saved to {path}')
 
     # -- build
+    def kit_in_place(self):
+        try:
+            return bool(self.car) and B.has_kit(self.car.dir)
+        except Exception:  # noqa: BLE001
+            return False                                         # a damaged manifest: there is no kit this can take off
+
     def sync_applied(self):
-        self.buttons[REMOVE].setEnabled(bool(self.car) and (self.car.dir / B.BACKUP / B.MANIFEST).is_file())
+        self.buttons[REMOVE].setEnabled(self.kit_in_place())
 
     def start_apply(self):
         car, kit = self.car, Kit.from_dict(self.kit.to_dict())
-        again = (car.dir / B.BACKUP / B.MANIFEST).is_file()
+        again = self.kit_in_place()
         ask = (f'This changes the car folder itself:\n\n{car.dir}\n\n'
                + ('The kit already applied to it is replaced by this one. ' if again else '')
                + f'The original files are kept in {B.BACKUP} inside the folder, so the kit can be changed or removed later.\n\n'
