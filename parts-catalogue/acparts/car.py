@@ -242,9 +242,16 @@ def set_pit_entry(setup, name, default, step, below, above, new=None):
     car already has keeps its place and name; `new` is the lines of one it does not have yet.
 
     The car's own value has to sit exactly on a step, as it does on every Kunos car, so the caller writes
-    default * unit back to the data file."""
+    default * unit back to the data file.
+
+    The game reads an entry by its SHOW_CLICKS: 2 counts steps up from MIN, so any value on a step is kept exactly;
+    1 counts in whole multiples of STEP from zero, so the game rounds a value that is not one (5802 on a step of 483
+    is read as 12 steps, 5796). A new entry is therefore never written as 1, and one the car had as 1 is made 2."""
     low, high = int(default - below * step), int(default + above * step)
+    assert new is None or str(new.get('SHOW_CLICKS')) != '1', f'{name} would be rounded by the game'
     if pit_entry(setup, name):
+        if ini(setup)[name].get('SHOW_CLICKS') == '1':
+            setup = setv(setup, name, 'SHOW_CLICKS', 2)
         for key, v in (('MIN', low), ('MAX', high), ('STEP', int(step))):
             setup = setv(setup, name, key, v)
         return setup

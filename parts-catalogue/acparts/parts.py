@@ -269,7 +269,7 @@ def _coilovers(files, build, cat, profile, before, report):
                 row, help_ = DAMPER_ROW[key]
                 damping[key] = place(key, round(base) + (at - adj['baseline']) * max(1, round(step)), a0.damping[key],
                                      step=step, below=at, above=n - at,
-                                     new=dict(SHOW_CLICKS=1, TAB='DAMPERS', NAME=adj['label'],
+                                     new=dict(SHOW_CLICKS=2, TAB='DAMPERS', NAME=adj['label'],
                                               POS_Y=row + (0 if axle == 'front' else 5), HELP=f'HELP_{{}}_DAMPER_{help_}'))
             else:
                 damping[key] = place(key, round(base), a0.damping[key])

@@ -199,6 +199,7 @@ def test_the_pit_menu_gets_the_adjusters_the_kit_has_and_ride_height(files, part
             value = num(sus[sec][key])
             assert (hi - lo) / step == clicks[key][0], 'as many clicks as the real kit'
             assert (value - lo) / step == clicks[key][1], 'and the car sits on its baseline click'
+            assert ini(setup)[f'{key}_{wheel}']['SHOW_CLICKS'] == '2', 'counted up from the softest, which the game does not round'
     lo, hi, step = pit_entry(setup, 'ROD_LENGTH_LR')
     assert (num(sus['REAR']['ROD_LENGTH']) * 1e4 - lo) / step == pytest.approx(30) and (hi - lo) / step == 40
     assert ini(setup)['ROD_LENGTH_RR']['POS_X'] == '1' and ini(setup)['ROD_LENGTH_RR']['HELP'] == 'HELP_RR_RODLENGTH'
@@ -228,6 +229,7 @@ MAX=90
 STEP=5
 
 [DAMP_FAST_REBOUND_LF]
+SHOW_CLICKS=1
 TAB=DAMPERS
 NAME=FST Rebound
 MIN=3400
@@ -252,6 +254,9 @@ def test_a_menu_entry_the_car_already_had_moves_with_its_value(files):
         lo, hi, step = pit_entry(setup, f'{key}_LF')
         on = (num(front[key]) / unit - lo) / step
         assert on == pytest.approx(below, abs=1e-6) and (hi - lo) / step == below + above, f'{key} sits on a step, with as many either side as before'
+    assert num(front['DAMP_FAST_REBOUND']) % pit_entry(setup, 'DAMP_FAST_REBOUND_LF')[2], 'a value the game would round if it counted in whole steps'
+    assert ini(setup)['DAMP_FAST_REBOUND_LF']['SHOW_CLICKS'] == '2', 'so the entry is made to count up from its softest instead'
+    assert 'SHOW_CLICKS' not in ini(setup)['SPRING_RATE_LF'], 'an entry that was not counted in whole steps is left as it was'
 
 
 def test_a_car_with_no_pit_menu_still_gets_the_kit_with_a_note():
