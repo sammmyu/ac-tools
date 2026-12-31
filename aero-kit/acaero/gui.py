@@ -58,10 +58,13 @@ SPEEDS = (100, 150, 200, 250)
 UNITS = {'m': (1, 0.01, 2, ' m'), 'cm': (100, 0.005, 1, ' cm'), 'mm': (1000, 0.001, 0, ' mm'),
          'deg': (1, 0.5, 1, '°'), 'pct': (100, 0.01, 0, ' %'), '': (1, 0.01, 2, ''), 'n': (1, 1, 0, '')}
 # what a drop-down calls each value; a value with no entry here is shown as kit.py spells it
-NAMES = {'standard': 'Standard', 'swan': 'Swan neck', 1: 'Single', 2: 'Dual element',
-         'rect': 'Rectangular', 'cut': 'Cut corner', 'swept': 'Swept', 'none': 'None',
-         'diffuser': 'Diffuser', 'flat': 'Flat, no diffuser', 'plain': 'Plain plate', 'tunnels': 'Tunnels under the bumper',
-         'cut': 'Tunnels up inside the bumper'}
+# what each drop-down shows for each value, by setting: two settings may use the same word for different things
+NAMES = {'mount': {'standard': 'Standard', 'swan': 'Swan neck'},
+         'elements': {1: 'Single', 2: 'Dual element'},
+         'endplate': {'rect': 'Rectangular', 'cut': 'Cut corner', 'swept': 'Swept', 'none': 'None'},
+         'rear': {'diffuser': 'Diffuser', 'flat': 'Flat, no diffuser'},
+         'underside': {'plain': 'Plain plate', 'tunnels': 'Tunnels under the bumper',
+                       'cut': 'Tunnels up inside the bumper'}}
 # part: (title, rows); a row is (setting, label, low, high, unit) for a slider or (setting, label, values) for a drop-down
 SPEC = {
     'wing': ('Rear wing', [
@@ -373,9 +376,9 @@ class Field:
 class Choice:
     """A drop-down for a setting that takes one of a few values."""
 
-    def __init__(self, form, label, values, on_change):
+    def __init__(self, form, label, values, on_change, names=None):
         self.values, self.box = list(values), QtWidgets.QComboBox()
-        self.box.addItems([NAMES.get(v, str(v)) for v in self.values])
+        self.box.addItems([(names or {}).get(v, str(v)) for v in self.values])
         form.addRow(label, self.box)
         self.widgets = (form.labelForField(self.box), self.box)
         self.box.currentIndexChanged.connect(lambda i: on_change(self.values[i]))
@@ -468,8 +471,9 @@ class Window(QtWidgets.QMainWindow):
             g = QtWidgets.QGroupBox(title, checkable=True)
             form = QtWidgets.QFormLayout(g)
             for name, label, *rest in rows:
-                self.fields[kind, name] = (Choice if len(rest) == 1 else Field)(
-                    form, label, *rest, lambda v, k=kind, n=name: self.changed(k, n, v))
+                report = lambda v, k=kind, n=name: self.changed(k, n, v)
+                self.fields[kind, name] = (Choice(form, label, *rest, report, NAMES.get(name)) if len(rest) == 1
+                                           else Field(form, label, *rest, report))
             self.warns[kind] = QtWidgets.QLabel(wordWrap=True, visible=False, styleSheet='color: #b25a00')
             form.addRow(self.warns[kind])                        # why this part, or a piece of it, is missing
             g.toggled.connect(lambda on, k=kind: self.changed(k, 'enabled', on))
@@ -824,6 +828,7 @@ class SelfTest(QtCore.QObject):
 
         def pick(name, value, kind='wing'):
             f[kind, name].box.setCurrentIndex(f[kind, name].values.index(value))
+            expect(f[kind, name].box.currentText() == NAMES[name][value], f'{name} shows its own label for {value}')
 
         def usable(*names):
             return [f['wing', n].slider.isEnabled() for n in names]
