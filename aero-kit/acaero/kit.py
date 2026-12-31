@@ -50,6 +50,7 @@ class Splitter:
     skirt_inset: float = 0.025
     skirt_max: float = 0.12
     underside: str = 'plain'        # one of SPLITTER_UNDERSIDES
+    trim: int = 2                   # where its pit setting starts: 0 (least downforce) to 4 (most), 2 as designed
     tunnel_rise: float = 0.06       # how far the tunnels' roofs rise by their exits; held to what the bumper leaves room for
 
 

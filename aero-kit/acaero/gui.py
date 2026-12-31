@@ -82,7 +82,8 @@ SPEC = {
     'splitter': ('Front splitter', [
         ('protrusion', 'Sticks out', 0.0, 0.20, 'cm'), ('depth', 'Reach under car', 0.15, 0.80, 'cm'),
         ('drop', 'Lowered by', -0.03, 0.08, 'cm'), ('thickness', 'Thickness', 0.005, 0.03, 'mm'),
-        ('underside', 'Underside', SPLITTER_UNDERSIDES), ('tunnel_rise', 'Tunnel height', 0.02, 0.10, 'cm')]),
+        ('underside', 'Underside', SPLITTER_UNDERSIDES), ('tunnel_rise', 'Tunnel height', 0.02, 0.10, 'cm'),
+        ('trim', 'Pit setting (0 least, 4 most)', 0, 4, 'n')]),
     'canards': ('Canards', [
         ('count', 'Per side', 1, 3, 'n'), ('length', 'Length', 0.15, 0.45, 'cm'), ('width', 'Width', 0.05, 0.18, 'cm'),
         ('rise', 'Rise', 0, 30, 'deg'), ('curl', 'Curl', 0, 0.8, '')]),

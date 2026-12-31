@@ -34,7 +34,7 @@ class WingDef:
     cd_gain: float = 1.0
     yaw_cl_gain: float = 0.0
     setup: dict | None = None       # the setup.ini entry that makes the angle adjustable in the pits
-    kind: str = ''                  # 'wing', 'splitter' or 'canards' for a kit part
+    kind: str = ''                  # one of Kit.PARTS for a kit part
     index: int | None = None        # n of [WING_n], for wings the car already has
 
 
@@ -169,6 +169,10 @@ def _wing_tables(span, chord, efficiency=0.75, flap=None, plates=True):
 
 SPLITTER_CL = np.array([(-4, 0.25), (0, 0.42), (2, 0.46), (4, 0.44)])
 SPLITTER_CD = np.array([(-4, 0.02), (0, 0.02), (4, 0.03)])
+# The game can only adjust a wing's angle in the pits, so that is what the splitter's setting is: the tables above
+# are written to the car moved along by SPLITTER_MID, which makes setting 2 the plate as designed, 0 about a
+# fifth less downforce and 4 a tenth more. The plate in the model does not move.
+SPLITTER_TRIM, SPLITTER_MID = (0, 4), 2
 # a splitter works best close to the ground and fades as it rises
 SPLITTER_GH = np.array([(0, 0), (0.02, 0.6), (0.04, 1.15), (0.06, 1.10), (0.08, 1.05), (0.10, 1.00), (0.13, 0.90),
                         (0.16, 0.75), (0.20, 0.55), (0.30, 0.30)])
@@ -256,7 +260,10 @@ def kit_wings(car, kit, anchors):
         elif kind == 'splitter':
             more = tunnel_cl(a.extra)
             cl, cd = (SPLITTER_CL, SPLITTER_CD) if not more else ((SPLITTER_CL + (0, more)).round(4), (SPLITTER_CD + (0, 0.1 * more)).round(4))
-            out.append(WingDef(angle=0.0, cl=cl, cd=cd, gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w))
+            lo, hi = SPLITTER_TRIM
+            out.append(WingDef(angle=float(min(max(kit.splitter.trim, lo), hi)), cl=cl + (SPLITTER_MID, 0), cd=cd + (SPLITTER_MID, 0),
+                               gh_cl=SPLITTER_GH, yaw_cl_gain=-0.05, **w,
+                               setup=dict(NAME='Front splitter', MIN=lo, MAX=hi, STEP=1, HELP='HELP_FRONT_SPLITTER')))
         elif kind == 'floor':
             out.append(_floor_wing(car, a, w))
         else:
@@ -406,8 +413,12 @@ ZONE_RIGHT_CD=0
         setup = re.sub(rb'(?ms)^[ \t]*\[WING_%d\].*?(?=^[ \t]*\[|\Z)' % n, b'', setup)
         if w.setup:
             s = w.setup
-            rows = [float(v['POS_Y']) for v in _ini(setup).values() if v.get('TAB') == 'AERO' and 'POS_Y' in v]
+            tab = [v for v in _ini(setup).values() if v.get('TAB') == 'AERO']
+            rows = [float(v['POS_Y']) for v in tab if 'POS_Y' in v]
             row = max(rows) + 1 if rows else 0      # below whatever the car's AERO tab already holds
+            name = s['NAME']
+            if name.lower() in {v.get('NAME', '').lower() for v in tab}:    # the car has its own: tell the two apart
+                name = f'Kit {name[:1].lower()}{name[1:]}'
             col = 0.5
             if place and w.kind == 'wing':          # where the car's own wing was adjusted until now
                 col, row = _num(place[0], 0.5), _num(place[1])
@@ -415,7 +426,7 @@ ZONE_RIGHT_CD=0
 [WING_{n}]
 SHOW_CLICKS=0
 TAB=AERO
-NAME={s['NAME']}
+NAME={name}
 MIN={s['MIN']}
 MAX={s['MAX']}
 STEP={s['STEP']}
