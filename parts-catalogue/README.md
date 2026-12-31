@@ -45,7 +45,7 @@ Open the shop on a car:
 
 Change the path to match where your game is installed.
 
-Pick a slot on the left, a part in the middle, and read its numbers and their sources on the right. The table underneath shows the car before and after. Then choose where the build goes (see the next section). The choices can be saved to a JSON file and loaded again, on this car or another.
+Pick a slot on the left, a part in the middle, and read its numbers on the right, each marked with how far it can be trusted. Where each number was published is in the catalogue files, not in the shop. The table underneath shows the car before and after. Then choose where the build goes (see the next section). The choices can be saved to a JSON file and loaded again, on this car or another.
 
 Build without the shop, from a saved file:
 
