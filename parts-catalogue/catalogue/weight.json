@@ -1,0 +1,16 @@
+{
+  "category": "weight",
+  "title": "Weight",
+  "about": "A flat share of the car's mass, not a list of parts. Weight distribution and the height of the centre of gravity are left as they are.",
+  "sources": {
+    "estimate": {"title": "This tool's own estimate. The BMW M3 GTS is about 125 kg under a standard E92 M3; a stripped Team Schirmer E92 is quoted at 1,460 kg.", "url": ""}
+  },
+  "parts": [
+    {"id": "full", "name": "Full interior", "summary": "The car as it came",
+     "percent": {"value": 0, "source": "estimate", "confidence": "high"}},
+    {"id": "clubsport", "name": "Clubsport", "summary": "Rear seats out, light front seats, lighter exhaust and battery, half cage in",
+     "percent": {"value": -6, "source": "estimate", "confidence": "estimate"}},
+    {"id": "gutted", "name": "Gutted", "summary": "Stripped shell, plastic windows, full cage in",
+     "percent": {"value": -13, "source": "estimate", "confidence": "estimate"}}
+  ]
+}

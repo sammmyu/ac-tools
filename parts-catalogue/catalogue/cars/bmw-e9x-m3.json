@@ -1,0 +1,36 @@
+{
+  "platform": "bmw-e9x-m3",
+  "name": "BMW M3 E90 / E92 / E93 (S65 V8)",
+  "cars": ["bmw_m3_e92", "bmw_m3_e92_*"],
+  "sources": {
+    "motion-ratios": {"title": "m3post wheel-rate thread and the community spreadsheet it cites", "url": "https://www.m3post.com/forums/showthread.php?p=26964064"},
+    "stock-bars": {"title": "Turner Motorsport's E90/E92 sway bar page (front) and Global Parts' listing of BMW part 33552283655 (rear)", "url": "https://globalparts.co.uk/sway-bars-links-bushings/2283655/bmw-3-series-e90-e92-m3-rear-axle-stabilizer-anti-roll-bar-d-22-5mm-2283785"},
+    "tirerack-2024": {"title": "Tire Rack 2024 Extreme Performance test 5 part 2, BMW M2", "url": "https://www.tirerack.com/tires/tests/testDisplay.jsp?ttid=332"},
+    "essex-front": {"title": "Essex Parts, AP Racing front kit page for the E9x M3, its column for the stock brakes", "url": "https://www.essexparts.com/ap-racing-by-essex-radi-cal-competition-brake-kit-front-9668372mm-e90e92e93-m3-1m-coupe"},
+    "essex-rear": {"title": "Essex Parts, AP Racing rear kit page for the E9x M3, its column for the stock brakes", "url": "https://www.essexparts.com/essex-designed-ap-racing-radi-cal-competition-brake-kit-rear-cp9541380mm-BMWe90-rear"}
+  },
+  "motion_ratio": {
+    "about": "Spring travel over wheel travel; wheel rate = spring rate x ratio squared. No BMW or vendor document was found: these are community figures, and the base Kunos car's own wheel rates imply about 1.0 and 0.62.",
+    "front_spring": 0.96,
+    "rear_spring_stock_position": 0.576,
+    "rear_damper": 0.82,
+    "source": "motion-ratios", "confidence": "medium"
+  },
+  "anti_roll_bars": {
+    "about": "The stock bars of the coupe and saloon, for reference only: no wall thickness is published for either, so a fitted bar's stiffness comes from its maker's own figure against stock, not from the diameters. The convertible's bars are thicker (28 and 23.6 mm).",
+    "front": "26.5 mm hollow",
+    "rear": "22.5 mm",
+    "source": "stock-bars", "confidence": "medium"
+  },
+  "brakes": {
+    "about": "The calipers and discs the car was sold with, to set a brake kit against. Pistons are those on one side of the disc. No maker publishes where on the disc a pad acts, so it is taken as the disc's radius less half the height of the pad.",
+    "front": {"caliper": "1-piston sliding caliper", "pistons_mm": [60], "disc_mm": [360, 30], "pad_height_mm": 57, "source": "essex-front", "confidence": "high"},
+    "rear": {"caliper": "1-piston sliding caliper", "pistons_mm": [46], "disc_mm": [350, 24], "pad_height_mm": 64.5, "source": "essex-rear", "confidence": "medium"}
+  },
+  "compounds": {
+    "about": "Which class of real tyre each compound the car ships with stands for. The step between the two Kunos compounds (4%) matches the published Pilot Sport 4S to A052 gap (5%).",
+    "Street": "max_performance",
+    "Semislicks": "cup2",
+    "source": "tirerack-2024", "confidence": "medium"
+  }
+}

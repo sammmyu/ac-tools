@@ -1,0 +1,16 @@
+{
+  "category": "power",
+  "title": "Power",
+  "about": "One percentage applied to the whole torque curve. The shape of the curve and the rev limit stay as they are, and the clutch is uprated to hold the extra torque.",
+  "sources": {
+    "estimate": {"title": "This tool's own rough guide, not researched", "url": ""}
+  },
+  "range_percent": [-20, 50],
+  "guide": [
+    {"percent": 5, "label": "Tune and exhaust"},
+    {"percent": 15, "label": "Built naturally aspirated engine"},
+    {"percent": 40, "label": "Supercharger or turbo conversion"}
+  ],
+  "source": "estimate",
+  "confidence": "estimate"
+}

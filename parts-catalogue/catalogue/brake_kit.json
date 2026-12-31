@@ -1,0 +1,36 @@
+{
+  "category": "brake_kit",
+  "title": "Big brake kit",
+  "about": "Fixed calipers with more pistons, on bigger discs. Brake torque follows the pistons' area and how far out on the disc the pad sits. A kit's maker sizes the pistons to keep about the torque and the front-to-rear balance the car was built with, so in real life the gain is in heat and pedal feel, not bite. More bite comes from the pads.",
+  "sources": {
+    "essex-front-9668": {"title": "Essex Parts, AP Racing Radi-CAL competition brake kit, front, CP9668 372 mm, E90/E92/E93 M3", "url": "https://www.essexparts.com/ap-racing-by-essex-radi-cal-competition-brake-kit-front-9668372mm-e90e92e93-m3-1m-coupe"},
+    "essex-rear-9449": {"title": "Essex Parts, AP Racing Radi-CAL competition brake kit, rear, CP9449 340 mm, E90/E92/E93 M3", "url": "https://www.essexparts.com/ap-racing-by-essex-radi-cal-competition-brake-kit-rear-cp9449340mm-e90e92e93-m3-1m-coupe"},
+    "estimate": {"title": "This tool's own estimate. Essex says its front kits \"very closely mimic the OEM torque output\".", "url": "https://www.essexparts.com/ap-racing-by-essex-radi-cal-competition-brake-kit-front-9668372mm-e90e92e93-m3-1m-coupe"}
+  },
+  "parts": [
+    {
+      "id": "four-two",
+      "name": "Big brake kit, 4-piston front and 2-piston rear",
+      "summary": "Fixed calipers on bigger discs for a lighter car, sized to keep the car's own brake balance",
+      "torque": {"about": "What the kit multiplies each axle's brake torque by: a kit is sized to match the brakes it replaces. The catalogue has no real kit's sizes behind this one on any car.",
+                 "front": 1.0, "rear": 1.0, "source": "estimate", "confidence": "estimate"},
+      "fitments": {}
+    },
+    {
+      "id": "six-four",
+      "name": "Big brake kit, 6-piston front and 4-piston rear",
+      "summary": "Fixed calipers on bigger discs, sized to keep the car's own brake balance",
+      "torque": {"about": "What the kit multiplies each axle's brake torque by on a car the catalogue has no sizes for: a kit is sized to match the brakes it replaces.",
+                 "front": 1.0, "rear": 1.0, "source": "estimate", "confidence": "estimate"},
+      "fitments": {
+        "bmw-e9x-m3": {
+          "based_on": "AP Racing by Essex Radi-CAL competition kit (CP9668 front, CP9449 rear)",
+          "front": {"caliper": "6-piston fixed caliper", "pistons_mm": [27.0, 31.8, 38.1], "disc_mm": [372, 34], "pad_height_mm": 54,
+                    "source": "essex-front-9668", "confidence": "high"},
+          "rear": {"caliper": "4-piston fixed caliper", "pistons_mm": [28.6, 34.0], "disc_mm": [340, 28], "pad_height_mm": 42,
+                   "source": "essex-rear-9449", "confidence": "high"}
+        }
+      }
+    }
+  ]
+}
