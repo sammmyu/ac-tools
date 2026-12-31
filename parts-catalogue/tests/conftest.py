@@ -116,6 +116,14 @@ LIMITER=8000
 """
 POWER = '0|100\n1000|200\n4000|340\n6000|330\n8000|300\n8500|0\n'
 DRIVETRAIN = '[HEADER]\nVERSION=3\n\n[CLUTCH]\nMAX_TORQUE=450\n'
+BRAKES = """[HEADER]
+VERSION=1
+
+[DATA]
+MAX_TORQUE=3000\t\t\t; Maximum Brake torque in Nm
+FRONT_SHARE=0.66\t\t\t; Percentance of brake torque at front axis
+HANDBRAKE_TORQUE=2000
+"""
 SETUP = """[DISPLAY_METHOD]
 SHOW_CLICKS=1
 
@@ -150,7 +158,7 @@ CARD = """{
 def data(tyres=TYRES_HEAD + STREET + SEMIS, setup=SETUP, **more):
     """The made-up car's data files, with Windows line ends as the game's own files have."""
     files = {'car.ini': CAR_INI, 'suspensions.ini': SUSPENSIONS, 'tyres.ini': tyres, 'engine.ini': ENGINE, 'power.lut': POWER,
-             'drivetrain.ini': DRIVETRAIN, 'setup.ini': setup, 'street_front.lut': WEAR, 'street_rear.lut': WEAR,
+             'drivetrain.ini': DRIVETRAIN, 'brakes.ini': BRAKES, 'setup.ini': setup, 'street_front.lut': WEAR, 'street_rear.lut': WEAR,
              'semis_front.lut': WEAR, 'semis_rear.lut': WEAR, 'tcurve_street.lut': HEAT, 'tcurve_semis.lut': HEAT, **more}
     return acd.Data({k: v.replace('\n', '\r\n').encode('latin-1') for k, v in files.items() if v is not None})
 

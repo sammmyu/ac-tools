@@ -1,0 +1,41 @@
+{
+  "category": "brake_pads",
+  "title": "Brake pads",
+  "about": "A pad's friction sets how hard the brakes bite for the same push on the pedal: brake torque goes up in step with it. Each tier is one maker's published average, set against an estimate of the pad a road car is sold with. More torque only shortens a stop while the tyres have grip to spare.",
+  "sources": {
+    "ferodo-ds2500": {"title": "Ferodo Racing, DS2500 compound page", "url": "https://www.ferodoracing.com/products/car-racing/brake-pads/DS2500"},
+    "ferodo-ds111": {"title": "Ferodo Racing, DS1.11 compound page", "url": "https://www.ferodoracing.com/products/car-racing/brake-pads/DS1.11"},
+    "ferodo-dsuno": {"title": "Ferodo Racing, DSUNO compound page", "url": "https://www.ferodoracing.com/products/car-racing/brake-pads/DSUNO"},
+    "estimate": {"title": "This tool's own estimate. No friction figure is published for BMW's own pad. Hawk's chart for its HPS street pad reads 0.37 to 0.39, and Ferodo's fast road pad averages 0.41.", "url": "https://s3.us-east-1.amazonaws.com/hawkperformance.staging.assets/public/uploads/spiderGraphs/HPS_TEMP_GRAPH.jpg"}
+  },
+  "stock": {
+    "about": "The pad a road car is taken to have come with. Every tier's gain is its friction over this, so this estimate is what the gains rest on. All three tiers are Ferodo's figures because different makers' tests do not compare: Hawk's own charts put its fast road and track pads near 0.6.",
+    "friction": {"value": 0.40, "source": "estimate", "confidence": "estimate"}
+  },
+  "parts": [
+    {
+      "id": "fast-road",
+      "name": "Fast road pads",
+      "summary": "About the bite of a road pad; in real life it keeps it when hot",
+      "based_on": "Ferodo DS2500",
+      "friction": {"value": 0.41, "source": "ferodo-ds2500", "confidence": "high", "note": "Maker's average."},
+      "temperature_c": {"value": [0, 500], "source": "ferodo-ds2500", "confidence": "high"}
+    },
+    {
+      "id": "track",
+      "name": "Track pads",
+      "summary": "About 15% more bite than a road pad; needs heat to work in real life",
+      "based_on": "Ferodo DS1.11",
+      "friction": {"value": 0.46, "source": "ferodo-ds111", "confidence": "high", "note": "Maker's average."},
+      "temperature_c": {"value": [200, 750], "source": "ferodo-ds111", "confidence": "high"}
+    },
+    {
+      "id": "race",
+      "name": "Race pads",
+      "summary": "About 20% more bite than a road pad; needs heat to work in real life",
+      "based_on": "Ferodo DSUNO",
+      "friction": {"value": 0.48, "source": "ferodo-dsuno", "confidence": "high", "note": "Maker's average."},
+      "temperature_c": {"value": [200, 750], "source": "ferodo-dsuno", "confidence": "high"}
+    }
+  ]
+}

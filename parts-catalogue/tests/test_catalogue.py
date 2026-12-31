@@ -16,6 +16,18 @@ def test_the_catalogue_loads_with_every_number_sourced():
         for fit in bar['fitments'].values():
             assert all(fit[a]['holes'] == sorted(fit[a]['holes']) and fit[a]['holes'][0] > 1 for a in ('front', 'rear')), 'softest first'
     assert {p['short'] for p in cat.tyres['parts']} == {'A52', 'AD9'}
+    pads = [p['friction']['value'] for p in cat.brake_pads['parts']]
+    assert [p['id'] for p in cat.brake_pads['parts']] == ['fast-road', 'track', 'race'] and pads == sorted(pads), 'mildest first'
+    assert all(p['friction']['confidence'] == 'high' for p in cat.brake_pads['parts']), 'each tier is its maker\'s own figure'
+    assert cat.brake_pads['stock']['friction']['confidence'] == 'estimate', 'and the road pad they are set against is not'
+    assert [k['id'] for k in cat.brake_kit['parts']] == ['four-two', 'six-four'], 'smaller first'
+    assert cat.brake_kit['parts'][0]['fitments'] == {}, 'the smaller kit has no real kit\'s sizes behind it yet'
+    for kit in cat.brake_kit['parts']:
+        assert kit['torque']['confidence'] == 'estimate'
+        for platform, fit in kit['fitments'].items():
+            stock = next(c for c in cat.cars if c['platform'] == platform)['brakes']
+            for end in (fit['front'], fit['rear'], stock['front'], stock['rear']):
+                assert end['pistons_mm'] and len(end['disc_mm']) == 2 and 0 < end['pad_height_mm'] < end['disc_mm'][0] / 2
     for tier in cat.coilovers['parts']:
         assert tier['frequency_hz']['confidence'] == 'estimate', 'the tier targets are this tool\'s own'
         for fit in tier['fitments'].values():

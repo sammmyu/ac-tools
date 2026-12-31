@@ -204,7 +204,18 @@ def facts(files):
                         damping=dict(a.damping))
     out['arb'] = bars(files)
     out['roll_front_share'] = roll_share(files)
+    out['brakes'] = brakes(files)
     return out
+
+
+def brakes(files):
+    """Brake torque at full pedal in Nm, at each front wheel and at each rear wheel, and the front's share of it.
+
+    The game gives each front wheel MAX_TORQUE x FRONT_SHARE and each rear wheel the rest, so the whole car has
+    twice MAX_TORQUE. A car with no brake data has none."""
+    d = ini(text(files, 'brakes.ini')).get('DATA', {}) if 'brakes.ini' in files else {}
+    torque, share = num(d.get('MAX_TORQUE')), num(d.get('FRONT_SHARE'), 0.5)
+    return dict(front=torque * share, rear=torque * (1 - share), share=share)
 
 
 def bars(files):

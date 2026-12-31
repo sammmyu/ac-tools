@@ -14,9 +14,10 @@ from acrhd.paths import ac_root
 
 from . import build as B
 from . import catalogue
-from .car import Car, bars, compounds, text
+from .car import Car, bars, brakes, compounds, ini, text
 from .catalogue import CATEGORIES
-from .parts import HEIGHT_RANGE, Build, apply, bar_holes, default_clicks, reference, size_made, wheel_rates
+from .parts import (HEIGHT_RANGE, Build, apply, bar_holes, brake_reach, default_clicks, kit_torque, pad_bite, reference, size_made,
+                    wheel_rates)
 
 LOAD, SAVE = 'Load build…', 'Save build…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
@@ -33,6 +34,9 @@ ACTIONS = (
       (REMOVE, 'Take the parts off this car again'))),
 )
 NOTHING = '—'
+# a slot that holds one part or none, and what the car has in it as it came
+ONE_PART = {'coilovers': 'its own springs and dampers', 'anti_roll_bars': 'its own bars', 'brake_pads': 'its own pads',
+            'brake_kit': 'its own calipers and discs'}
 HP = 0.7457     # kW in a horsepower
 
 
@@ -167,12 +171,22 @@ class Window(QtWidgets.QMainWindow):
             self.open_car(path)
 
     def open_car(self, path):
-        car = Path(path)
+        """Open a car. One this tool built as a new folder is not opened itself: its original is, with the build it
+        was made from loaded, so a change starts from the car as it came and not on top of the parts already on it."""
+        car, fitted = Path(path), None
+        made = None if B.applied_build(car) else B.built_from(car, [d for d in (self.car and self.car.parent, ac_root() / 'content' / 'cars') if d])
+        if made and made[1]:
+            self.say(f'{car.name} was built here from {made[0]}: the shop opens {made[0]} with that build loaded')
+            car, fitted = made[1], made[2]
+        elif made:
+            self.say(f'{car.name} was built here from {made[0]}, which is not beside it or in the game: it is opened as it '
+                     'stands, so parts go on top of the ones it already has')
         files = B.load_source(car)
         Car.read(files)             # a folder that is not a car this tool can work on is refused here
         self.car, self.files, self.profile = car, files, self.cat.profile(car.name)
-        fitted = B.applied_build(car)
         if fitted:
+            self.build = fitted
+        elif fitted := B.applied_build(car):
             self.build = fitted
             self.say(f'{car.name} carries parts fitted here earlier: the shop shows that build')
         self.car_label.setText(str(car))
@@ -210,6 +224,8 @@ class Window(QtWidgets.QMainWindow):
             return self.cat.part('coilovers', b.coilovers['part'])['name'] if b.coilovers else 'As the car came'
         if category == 'anti_roll_bars':
             return self.cat.part(category, b.anti_roll_bars['part'])['name'] if b.anti_roll_bars else 'As the car came'
+        if category in ('brake_pads', 'brake_kit'):
+            return self.cat.part(category, getattr(b, category))['name'] if getattr(b, category) else 'As the car came'
         if category == 'tyres':
             return ', '.join(self.cat.part('tyres', t)['name'] for t in b.tyres) or 'As the car came'
         if category == 'weight':
@@ -237,8 +253,8 @@ class Window(QtWidgets.QMainWindow):
         if c == 'power':
             self.power.setValue(round(self.build.power))
         else:
-            parts = ([None] if c in ('coilovers', 'anti_roll_bars') else []) + doc['parts']
-            stock = 'its own springs and dampers' if c == 'coilovers' else 'its own bars'
+            parts = ([None] if c in ONE_PART else []) + doc['parts']
+            stock = ONE_PART.get(c)
             for p in parts:
                 item = QtWidgets.QListWidgetItem(f'As the car came\n    {stock}' if p is None else f'{p["name"]}\n    {p["summary"]}')
                 item.setData(QtCore.Qt.UserRole, p and p['id'])
@@ -248,6 +264,7 @@ class Window(QtWidgets.QMainWindow):
                 self.cards.addItem(item)
             now = {'coilovers': self.build.coilovers and self.build.coilovers['part'], 'weight': self.build.weight,
                    'anti_roll_bars': self.build.anti_roll_bars and self.build.anti_roll_bars['part'],
+                   'brake_pads': self.build.brake_pads, 'brake_kit': self.build.brake_kit,
                    'tyres': (self.build.tyres or [doc['parts'][0]['id']])[0]}[c]
             self.cards.setCurrentRow(next(i for i in range(self.cards.count()) if self.cards.item(i).data(QtCore.Qt.UserRole) == now))
         self.loading = False
@@ -262,6 +279,8 @@ class Window(QtWidgets.QMainWindow):
             self.build.coilovers = dict(part=part) if part else None
         elif self.category == 'anti_roll_bars':
             self.build.anti_roll_bars = dict(part=part) if part else None
+        elif self.category in ('brake_pads', 'brake_kit'):
+            setattr(self.build, self.category, part)
         elif self.category == 'weight':
             self.build.weight = part
         self.refresh()
@@ -343,6 +362,49 @@ class Window(QtWidgets.QMainWindow):
         return part['name'], rows, ['Either end can be left as the car came, to move the balance: a stiffer rear bar alone makes '
                                     'the car turn more, a stiffer front bar alone less. The pit menu takes equal steps, so holes '
                                     'between the softest and the stiffest are spread evenly.']
+
+    def heat_note(self):
+        """Whether the game heats this car's brakes, which is where a pad's range and a kit's bigger discs would count."""
+        has = 'brakes.ini' in self.files and 'TEMPS_FRONT' in ini(text(self.files, 'brakes.ini'))
+        return ('This car\'s brakes heat up in the game. How they fade is left as the car came.' if has else
+                'This car\'s brakes do not heat up in the game, so they never fade there, whatever is fitted.')
+
+    def brake_pads_detail(self, doc, part):
+        if part is None:
+            return 'As the car came', [], ['The car keeps the pads it came with.']
+        own, bite = brakes(self.files), pad_bite(part, self.cat)
+        lo, hi = part['temperature_c']['value']
+        rows = [('Friction', f'{part["friction"]["value"]:g}, against about {doc["stock"]["friction"]["value"]:g} for a road pad'),
+                ('Brake torque', f'{100 * (bite - 1):+.0f}% at the same push on the pedal'),
+                ('Works from', f'{lo} to {hi} °C'),
+                ('On this car', f'{own["front"]:.0f} → {own["front"] * bite:.0f} Nm at each front wheel, '
+                                f'{own["rear"]:.0f} → {own["rear"] * bite:.0f} Nm at each rear')]
+        return part['name'], rows, ['The same pad goes on both axles, so the front-to-rear balance stays where it is. '
+                                    'More torque only shortens a stop while the tyres have grip to spare; past that the '
+                                    'wheels lock, or the ABS steps in.', self.heat_note()]
+
+    def brake_kit_detail(self, doc, part):
+        if part is None:
+            return 'As the car came', [], ['The car keeps its own calipers and discs.']
+        own, (by, basis), rows = brakes(self.files), kit_torque(part, self.profile), []
+
+        def sizes(end):
+            disc, pistons = end['disc_mm'], ', '.join(f'{d:g}' for d in end['pistons_mm'])
+            return f'{esc(end["caliper"])}, {pistons} mm, on a {disc[0]:g} × {disc[1]:g} mm disc'
+
+        if basis['kind'] == 'real kit':
+            fit, stock = part['fitments'][self.profile['platform']], self.profile['brakes']
+            for axle in ('front', 'rear'):
+                rows += [(axle.capitalize(), f'{sizes(fit[axle])}<br>stock: {sizes(stock[axle])}'),
+                         (f'{axle.capitalize()} brake torque', f'{100 * (by[axle] - 1):+.0f}% with the pads left alone<br>'
+                                                               f'{brake_reach(fit[axle]) / 1e3:.0f} against {brake_reach(stock[axle]) / 1e3:.0f} cm³ '
+                                                               'of piston area × pad radius')]
+        else:
+            rows.append(('Brake torque', 'taken to match the car\'s own brakes: the catalogue has no caliper and disc sizes for this kit on this car'))
+        front, rear = own['front'] * by['front'], own['rear'] * by['rear']
+        rows += [('On this car', f'{own["front"]:.0f} → {front:.0f} Nm at each front wheel, {own["rear"]:.0f} → {rear:.0f} Nm at each rear'),
+                 ('Braking at the front', f'{100 * own["share"]:.1f}% → {100 * front / (front + rear):.1f}%')]
+        return part['name'], rows, ['Pads are chosen in their own slot and work with either the car\'s brakes or the kit.', self.heat_note()]
 
     def tyres_detail(self, doc, part):
         cars = compounds(text(self.files, 'tyres.ini'))
@@ -452,6 +514,8 @@ class Window(QtWidgets.QMainWindow):
                      row(f'{name} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm at rest'),
                      row(f'{name} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1)]
         rows.append(row('Roll stiffness at the front', 100 * a['roll_front_share'], 100 * b['roll_front_share'], '% of the car\'s'))
+        rows += [row(f'{axle.capitalize()} brake torque', a['brakes'][axle], b['brakes'][axle], 'Nm at each wheel') for axle in ('front', 'rear')]
+        rows.append(row('Braking at the front', 100 * a['brakes']['share'], 100 * b['brakes']['share'], '% of the car\'s', 1))
         cells = ''.join('<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0">{c}</td>' for c in r) + '</tr>' for r in rows)
         head = '<tr>' + ''.join(f'<td style="padding:2px 16px 2px 0"><b>{h}</b></td>' for h in ('', 'Before', 'After', 'Change')) + '</tr>'
         tyres = ', '.join(esc(n) + (' (fitted)' if i == b['default_compound'] else '') for i, n in enumerate(b['compounds']))
@@ -528,6 +592,8 @@ def selftest(win, app, out):
             pick('anti_roll_bars', win.cat.anti_roll_bars['parts'][0]['id'])
             win.form.itemAt(1, QtWidgets.QFormLayout.FieldRole).widget().setValue(2)
             pick('anti_roll_bars')
+            pick('brake_pads', 'track')
+            pick('brake_kit', 'six-four')
             pick('tyres', 'yokohama-advan-a052')
             pick('weight', 'gutted')
             pick('power')
@@ -537,11 +603,18 @@ def selftest(win, app, out):
             assert (b.coilovers['part'], b.coilovers['ride_height_mm'], b.tyres, b.weight, b.power) == \
                 ('clubsport', [-10, 0], ['yokohama-advan-a052'], 'gutted', 10.0), b
             assert b.anti_roll_bars['holes'] == [0, 1], b
-            assert set(r['parts']) == {'coilovers', 'anti_roll_bars', 'tyres', 'weight', 'power'} and win.error is None
+            assert (b.brake_pads, b.brake_kit) == ('track', 'six-four'), b
+            assert set(r['parts']) == {'coilovers', 'anti_roll_bars', 'brakes', 'tyres', 'weight', 'power'} and win.error is None
+            assert r['after']['brakes']['front'] > r['before']['brakes']['front'], 'the pads add more than the kit takes'
             assert r['after']['front']['height_mm'] == r['before']['front']['height_mm'] - 10 or \
                 abs(r['after']['front']['height_mm'] - r['before']['front']['height_mm'] + 10) < 0.1
             dst = win.preview()
-            assert (dst / 'parts_build.json').is_file()
+            assert (dst / B.SAVED).is_file()
+            original, win.build = win.car, Build()
+            win.open_car(dst)           # the car just built: its original opens instead, with its build
+            assert win.car == original and win.build == b and win.build is not b, (win.car, win.build)
+            assert f'{dst.name} was built here from {original.name}' in win.log.toPlainText()
+            assert win.report['parts'] and win.report['before']['mass'] == r['before']['mass'], 'worked out from the car as it came'
             print('selftest ok:', dst)
             app.exit(0)
         except Exception:

@@ -37,6 +37,19 @@ def test_a_new_car_is_built_beside_the_source_and_the_source_is_not_touched(car,
     assert 'rear: 7 to 9.45 N/mm on hole 2 of 2' in B.describe(report) and 'roll stiffness at the front' in B.summary(report)
 
 
+def test_a_built_car_knows_its_original_and_the_build_it_was_made_from(car, tmp_path):
+    src, _ = car
+    assert B.built_from(src) is None, 'a car this tool did not build'
+    dst, _ = B.build(src, CLUB, tmp_path / 'build', **QUIET)
+    assert B.built_from(dst) == ('bmw_m3_e92_s1', None, CLUB), 'in the build folder its original is not beside it'
+    assert B.built_from(dst, [tmp_path / 'nowhere', src.parent]) == ('bmw_m3_e92_s1', src, CLUB), 'but is found where it is looked for'
+    installed = B.install(dst, src.parent)
+    assert B.built_from(installed) == ('bmw_m3_e92_s1', src, CLUB), 'installed, it sits beside it'
+    copy = installed.with_name(installed.name + '_rhd')
+    installed.rename(copy)
+    assert B.built_from(copy) is None, 'a copy another tool made of it is a different car'
+
+
 def test_a_folder_this_tool_did_not_make_is_never_replaced(car, tmp_path):
     src, _ = car
     (tmp_path / 'build' / 'bmw_m3_e92_s1_tuned').mkdir(parents=True)
@@ -92,7 +105,7 @@ def test_the_shared_backup_knows_where_this_tool_lives():
 def test_a_real_car_takes_every_part(real_car, tmp_path):
     before = snapshot(real_car / 'ui')
     build = Build(coilovers=dict(part='track', ride_height_mm=[-10, -10]), tyres=['yokohama-advan-a052', 'yokohama-advan-neova-ad09'],
-                  anti_roll_bars=dict(part='track', holes=[1, 2]),
+                  anti_roll_bars=dict(part='track', holes=[1, 2]), brake_pads='track', brake_kit='six-four',
                   weight='gutted', power=15)
     dst, report = B.build(real_car, build, tmp_path, **QUIET)
     a, b = report['before'], report['after']
@@ -100,5 +113,7 @@ def test_a_real_car_takes_every_part(real_car, tmp_path):
     assert b['compounds'][-2:] == ['Yokohama Advan A052', 'Yokohama Advan Neova AD09']
     assert b['arb']['rear'] == pytest.approx(1.92 * a['arb']['rear'], rel=0.01) and b['arb']['front'] > 1.7 * a['arb']['front']
     assert b['front']['height_mm'] == pytest.approx(a['front']['height_mm'] - 10, abs=0.1)
+    assert b['brakes']['front'] == pytest.approx(a['brakes']['front'] * 1.15 * 0.9305, rel=2e-3), 'track pads, less what the kit gives up'
+    assert b['brakes']['rear'] == pytest.approx(a['brakes']['rear'] * 1.15 * 0.9737, rel=2e-3) and b['brakes']['share'] < a['brakes']['share']
     assert facts(acd.load_data(dst)) == json.loads(json.dumps(b)), 'the car on disk is the one the report describes'
     assert snapshot(real_car / 'ui') == before

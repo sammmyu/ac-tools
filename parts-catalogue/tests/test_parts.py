@@ -4,10 +4,10 @@ import math
 import pytest
 
 from acparts import catalogue
-from acparts.car import Car, bars, compounds, facts, ini, num, pit_entry, text
-from acparts.parts import Build, apply, card, default_clicks
+from acparts.car import Car, bars, brakes, compounds, facts, ini, num, pit_entry, text
+from acparts.parts import Build, apply, brake_reach, card, default_clicks
 
-from conftest import CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
+from conftest import BRAKES, CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
 
 E92, OTHER = 'bmw_m3_e92_s1', 'some_car'     # a car the catalogue has real springs for, and one it has never heard of
 CAT = catalogue.load()
@@ -334,6 +334,99 @@ def test_a_car_with_no_bar_at_one_end_gets_none_there_and_one_with_a_menu_keeps_
     assert entry['NAME'] == 'Front bar' and pit_entry(text(out, 'setup.ini'), 'ARB_FRONT') == (27200, 31800, 2300)
     assert bars(out)['front'] == 29500
     assert text(out, 'setup.ini').count('[ARB_FRONT]') == 1
+
+
+# ---------------------------------------------------------------- brakes
+
+KIT = 'six-four'
+# piston area on one side of the disc x (disc radius - half the pad's height), the kit's over the stock car's
+KIT_FRONT = (27.0 ** 2 + 31.8 ** 2 + 38.1 ** 2) * (372 - 54) / (60 ** 2 * (360 - 57))
+KIT_REAR = (28.6 ** 2 + 34.0 ** 2) * (340 - 42) / (46 ** 2 * (350 - 64.5))
+
+
+def test_brake_torque_is_read_as_the_game_shares_it_out(files):
+    assert brakes(files) == pytest.approx(dict(front=1980, rear=1020, share=0.66)), 'each front wheel, each rear wheel'
+    assert facts(files)['brakes'] == brakes(files)
+    assert brakes(data(**{'brakes.ini': None})) == dict(front=0, rear=0, share=0.5), 'a car without brake data has none'
+
+
+@pytest.mark.parametrize('pad, friction', [('fast-road', 0.41), ('track', 0.46), ('race', 0.48)])
+def test_a_pad_raises_brake_torque_by_its_friction_over_a_road_pads_on_any_car(files, pad, friction):
+    assert CAT.part('brake_pads', pad)['friction']['value'] == friction and CAT.brake_pads['stock']['friction']['value'] == 0.40
+    for name in (E92, OTHER):
+        out, report = fit(files, name=name, brake_pads=pad)
+        assert changed(files, out) == ['brakes.ini']
+        t = ini(text(out, 'brakes.ini'))['DATA']
+        assert num(t['MAX_TORQUE']) == round(3000 * friction / 0.40) and t['FRONT_SHARE'] == '0.66', 'the balance is not touched'
+        assert 'Percentance of brake torque' in text(out, 'brakes.ini'), 'nor the comments'
+        done = report['parts']['brakes']
+        assert done['bite'] == pytest.approx(friction / 0.40) and done['kit'] is None and report['notes'] == []
+        assert done['now']['front'] == pytest.approx(1980 * friction / 0.40, abs=1)
+
+
+def test_on_a_known_car_a_kit_is_its_pistons_and_discs_against_the_cars_own(files):
+    stock, kit = CAT.profile(E92)['brakes'], CAT.part('brake_kit', KIT)['fitments']['bmw-e9x-m3']
+    assert brake_reach(kit['front']) / brake_reach(stock['front']) == pytest.approx(KIT_FRONT) == pytest.approx(0.9305, abs=1e-4)
+    assert brake_reach(kit['rear']) / brake_reach(stock['rear']) == pytest.approx(KIT_REAR) == pytest.approx(0.9737, abs=1e-4)
+    out, report = fit(files, brake_kit=KIT)
+    assert changed(files, out) == ['brakes.ini']
+    front, rear = 1980 * KIT_FRONT, 1020 * KIT_REAR
+    now, done = brakes(out), report['parts']['brakes']
+    assert now['front'] == pytest.approx(front, abs=1) and now['rear'] == pytest.approx(rear, abs=1)
+    assert now['share'] == pytest.approx(front / (front + rear), abs=1e-4) and now['share'] < 0.66, 'a little more goes to the rear'
+    assert done['basis'] == dict(kind='real kit', based_on='AP Racing by Essex Radi-CAL competition kit (CP9668 front, CP9449 rear)')
+    assert done['bite'] == 1 and done['pads'] is None
+    assert any('do not heat up' in n for n in report['notes']), 'the kit has no fade to cure on a car whose brakes stay cold'
+
+
+def test_on_any_other_car_a_kit_is_taken_to_match_the_cars_own_brakes_and_says_so(files):
+    out, report = fit(files, name=OTHER, brake_kit=KIT)
+    assert brakes(out) == brakes(files) and report['parts']['brakes']['basis'] == dict(kind='derived')
+    assert any('only pads change how hard it brakes' in n for n in report['notes'])
+    assert not Build(brake_kit=KIT).empty and not Build(brake_pads='track').empty
+
+
+@pytest.mark.parametrize('name', [E92, OTHER])
+def test_a_kit_with_no_real_sizes_behind_it_changes_nothing_on_any_car_and_takes_pads(files, name):
+    out, report = fit(files, name=name, brake_kit='four-two')
+    done = report['parts']['brakes']
+    assert brakes(out) == brakes(files) and done['basis'] == dict(kind='derived') and done['kit'].startswith('Big brake kit, 4-piston')
+    assert any('no caliper and disc sizes for this kit on this car' in n for n in report['notes'])
+    both, _ = fit(files, name=name, brake_kit='four-two', brake_pads='track')
+    assert brakes(both) == brakes(fit(files, name=name, brake_pads='track')[0]), 'with pads it brakes as the pads alone do'
+
+
+def test_pads_and_a_kit_multiply(files):
+    out, report = fit(files, brake_pads='track', brake_kit=KIT)
+    assert brakes(out)['front'] == pytest.approx(1980 * 1.15 * KIT_FRONT, abs=1)
+    assert brakes(out)['rear'] == pytest.approx(1020 * 1.15 * KIT_REAR, abs=1)
+    assert brakes(out)['share'] == brakes(fit(files, brake_kit=KIT)[0])['share'], 'the pads leave the kit\'s balance alone'
+
+
+def test_a_car_whose_brakes_heat_up_is_not_told_they_stay_cold(files):
+    hot = data(**{'brakes.ini': BRAKES + '\n[TEMPS_FRONT]\nCOOL_TRANSFER=0.05\n\n[TEMPS_REAR]\nCOOL_TRANSFER=0.05\n'})
+    out, report = fit(hot, brake_kit=KIT)
+    assert not any('do not heat up' in n for n in report['notes'])
+    assert 'COOL_TRANSFER=0.05' in text(out, 'brakes.ini'), 'how its brakes heat and fade is left alone'
+
+
+def test_a_balance_entry_in_the_pit_menu_takes_the_new_balance_on_one_of_its_steps():
+    entry = '\n[FRONT_BIAS]\nSHOW_CLICKS=0\nTAB=GENERIC\nNAME=Brake bias\nMIN={}\nMAX={}\nSTEP=1\nPOS_X=0.5\nPOS_Y=2\n'
+    inside, _ = fit(data(setup=SETUP + entry.format(60, 70)), brake_kit=KIT)
+    assert brakes(inside)['share'] == 0.65, '64.97% lands on the 65% step'
+    assert pit_entry(text(inside, 'setup.ini'), 'FRONT_BIAS') == (60, 70, 1), 'and the entry already reaches it'
+    below, _ = fit(data(setup=SETUP + entry.format(66, 72)), brake_kit=KIT)
+    assert brakes(below)['share'] == 0.65
+    assert pit_entry(text(below, 'setup.ini'), 'FRONT_BIAS') == (65, 71, 1), 'or the game would hold the balance at 66%'
+    pads, _ = fit(data(setup=SETUP + entry.format(66, 72)), brake_pads='race')
+    assert 'setup.ini' not in changed(data(setup=SETUP + entry.format(66, 72)), pads), 'pads do not move the balance'
+
+
+def test_a_car_with_no_brake_data_is_refused_and_an_unknown_pad_is_said_plainly(files):
+    with pytest.raises(AssertionError, match='no brake torque'):
+        fit(data(**{'brakes.ini': None}), brake_pads='track')
+    with pytest.raises(AssertionError, match="no brake_pads part 'slicks'"):
+        fit(files, brake_pads='slicks')
 
 
 # ---------------------------------------------------------------- the showroom card

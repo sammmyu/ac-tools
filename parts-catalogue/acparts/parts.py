@@ -1,6 +1,6 @@
 """A build, which is the parts chosen for one car and how they are set, and what each part does to the car's data.
 
-The parts go on in a fixed order: weight, tyres, coilovers, anti-roll bars, power. Coilovers come after weight
+The parts go on in a fixed order: weight, tyres, coilovers, anti-roll bars, brakes, power. Coilovers come after weight
 because ride height and damping are worked out for the car as it will weigh, and against the car as it came, so the
 same build always gives the same car whatever was on it before."""
 import json
@@ -9,8 +9,8 @@ import re
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, bars, block, compounds, eol, facts, fmt, ini, num, pit_entry,
-                  power_curve, put, set_pit_entry, setv, table, table_text, text)
+from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, bars, block, brakes, compounds, eol, facts, fmt, ini, num,
+                  pit_entry, power_curve, put, set_pit_entry, setv, table, table_text, text)
 
 GRIP = ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF')     # every number a compound's grip is read from
 HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the car sits now
@@ -27,6 +27,8 @@ CLASS_BY_NAME = (('semi', 'cup2'), ('street', 'max_performance'))
 class Build:
     coilovers: dict = None      # {'part': id, 'ride_height_mm': [front, rear], 'clicks': {adjuster: clicks from soft}}
     anti_roll_bars: dict = None     # {'part': id, 'holes': [front, rear]}: each counted from the softest, 0; None keeps the car's own bar
+    brake_pads: str = None      # a pad of the brake pads category; None keeps the pads the car came with
+    brake_kit: str = None       # a kit of the brake kit category; None keeps the car's own calipers and discs
     tyres: list = field(default_factory=list)       # part ids; the first becomes the tyre the car starts on
     weight: str = 'full'        # a level of the weight category
     power: float = 0.0          # percent on the whole torque curve
@@ -57,7 +59,8 @@ class Build:
 
     @property
     def empty(self):
-        return not (self.coilovers or self.anti_roll_bars or self.tyres or self.power) and self.weight == 'full'
+        return not (self.coilovers or self.anti_roll_bars or self.brake_pads or self.brake_kit or self.tyres
+                    or self.power) and self.weight == 'full'
 
 
 def apply(files, build, cat, car_name, say=lambda *a: None):
@@ -66,7 +69,7 @@ def apply(files, build, cat, car_name, say=lambda *a: None):
     out = files.copy()
     before, profile = Car.read(out), cat.profile(car_name)
     report = dict(car=car_name, platform=profile and profile['platform'], before=facts(out), parts={}, notes=[])
-    for fit in (_weight, _tyres, _coilovers, _bars, _power):
+    for fit in (_weight, _tyres, _coilovers, _bars, _brakes, _power):
         fit(out, build, cat, profile, before, report)
     report['after'] = facts(out)
     for n in report['notes']:
@@ -333,6 +336,66 @@ def _bars(files, build, cat, profile, before, report):
     if has_menu:
         put(files, 'setup.ini', setup)
     report['parts']['anti_roll_bars'] = done
+
+
+# ---------------------------------------------------------------- brakes
+
+def brake_reach(end):
+    """What one caliper on its disc is worth, to set against another: the area of the pistons on one side of the
+    disc, times how far out the pad acts. That is taken as the disc's radius less half the pad's height, since no
+    maker publishes it. Torque is this times the pad's friction and the pressure in the line."""
+    return sum(math.pi / 4 * d * d for d in end['pistons_mm']) * (end['disc_mm'][0] - end['pad_height_mm']) / 2
+
+
+def kit_torque(kit, profile):
+    """What a brake kit multiplies each axle's torque by with the pads left as they are, and how it was arrived at:
+    the kit's pistons and discs against the car's own where the catalogue has both, else the kit's own figure."""
+    fit = kit.get('fitments', {}).get(profile['platform']) if profile else None
+    stock = (profile or {}).get('brakes')
+    if fit and stock:
+        return ({a: brake_reach(fit[a]) / brake_reach(stock[a]) for a, _ in AXLES},
+                dict(kind='real kit', based_on=fit['based_on']))
+    return {a: kit['torque'][a] for a, _ in AXLES}, dict(kind='derived')
+
+
+def pad_bite(pad, cat):
+    """What a pad multiplies brake torque by: its friction over that of the pad a road car is taken to come with."""
+    return pad['friction']['value'] / cat.brake_pads['stock']['friction']['value']
+
+
+def _brakes(files, build, cat, profile, before, report):
+    if not (build.brake_pads or build.brake_kit):
+        return
+    was = brakes(files)
+    assert was['front'] + was['rear'] > 0, 'this car has no brake torque in its data to work from'
+    pad = cat.part('brake_pads', build.brake_pads) if build.brake_pads else None
+    kit = cat.part('brake_kit', build.brake_kit) if build.brake_kit else None
+    bite = pad_bite(pad, cat) if pad else 1.0
+    by, basis = kit_torque(kit, profile) if kit else ({a: 1.0 for a, _ in AXLES}, None)
+    front, rear = (was[a] * bite * by[a] for a, _ in AXLES)
+    t, share = text(files, 'brakes.ini'), was['share']
+    if by['front'] != by['rear']:           # the same pad goes on both axles, so only a kit moves the balance
+        share = round(front / (front + rear), 4)
+        entry = pit_entry(text(files, 'setup.ini'), 'FRONT_BIAS') if 'setup.ini' in files else None
+        if entry:       # the game holds the balance inside its pit-menu entry, which counts in percent
+            lo, hi, step = entry
+            pct = lo + step * round((100 * share - lo) / step)
+            move = min(0, pct - lo) + max(0, pct - hi)
+            if move:
+                setup = text(files, 'setup.ini')
+                for key, v in (('MIN', lo + move), ('MAX', hi + move)):
+                    setup = setv(setup, 'FRONT_BIAS', key, fmt(v, 2))
+                put(files, 'setup.ini', setup)
+            share = round(pct / 100, 4)
+        t = setv(t, 'DATA', 'FRONT_SHARE', fmt(share, 4))
+    put(files, 'brakes.ini', setv(t, 'DATA', 'MAX_TORQUE', round(front + rear)))
+    if kit and basis['kind'] == 'derived':
+        report['notes'].append('the catalogue has no caliper and disc sizes for this kit on this car, so it is taken to give '
+                               'the torque the car\'s own brakes do: only pads change how hard it brakes')
+    if kit and 'TEMPS_FRONT' not in ini(t):
+        report['notes'].append('this car\'s brakes do not heat up in the game, so the kit\'s bigger discs have no fade to cure')
+    report['parts']['brakes'] = dict(pads=pad and pad['name'], kit=kit and kit['name'], bite=bite, kit_torque=by, basis=basis,
+                                     was=was, now=brakes(files))
 
 
 # ---------------------------------------------------------------- power
