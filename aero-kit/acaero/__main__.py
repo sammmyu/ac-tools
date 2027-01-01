@@ -18,17 +18,26 @@ def main():
     ap.add_argument('--install', action='store_true', help='copy the built car next to the source car')
     ap.add_argument('--in-place', action='store_true', help='with --build: fit the kit to the car folder itself, keeping a backup inside it')
     ap.add_argument('--revert', action='store_true', help='take an in-place kit off again and restore the original files')
+    ap.add_argument('--update-pictures', action='store_true',
+                    help='have Content Manager redraw the car\'s preview pictures; with --install, --in-place or --revert')
     a = ap.parse_args()
     kit = Kit.load(a.kit) if a.kit else Kit()
     assert not (a.in_place and a.install), '--install is for a new car; --in-place changes the car where it is'
     if not (a.build or a.revert):
         from .gui import run
         return run(a.car, kit, a.build_dir)
+    assert not a.update_pictures or a.install or a.in_place or a.revert, '--update-pictures is for a car in the game: add --install or --in-place'
     assert a.car, 'a car folder is needed with --build and --revert'
+
+    from acrhd import layers, pictures
 
     from .build import apply_in_place, balance_table, build, install, revert
     if a.revert:
-        return print('kit removed, original files restored' if revert(a.car) else 'this car has no kit applied in place')
+        had = revert(a.car)
+        print('kit removed, original files restored' if had else 'this car has no kit applied in place')
+        if had and a.update_pictures and layers.shows(a.car):      # wheels stay on: the pictures still show the kit with them
+            print(pictures.update(a.car))
+        return
     if a.in_place:
         dst, report = apply_in_place(a.car, kit)
         print('applied to', dst, 'with', ', '.join(report['parts']))
@@ -45,7 +54,10 @@ def main():
         except Exception as e:     # no GPU OpenGL, e.g. over Remote Desktop: the build itself is unaffected
             print(f'previews skipped, OpenGL could not start here ({e})')
     if a.install:
-        print('installed', install(dst, a.car.parent))
+        dst = install(dst, a.car.parent)
+        print('installed', dst)
+    if a.update_pictures:
+        print(pictures.update(dst))
 
 
 if __name__ == '__main__':

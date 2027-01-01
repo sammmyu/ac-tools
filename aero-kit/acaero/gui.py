@@ -27,6 +27,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from . import model, physics
+from acrhd import layers, pictures
 from acrhd.paths import ac_root
 
 from . import build as B
@@ -40,6 +41,7 @@ KINDS = ('wing', 'splitter', 'canards', 'floor')
 LOAD, SAVE = 'Load settings…', 'Save settings…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
 APPLY, REMOVE = 'Modify this car', 'Undo modification'
+REDRAW = 'Update preview pictures'
 # heading, then (button, what it does) pairs: the three things that can be done with a kit
 ACTIONS = (
     ('Kit settings file', ((LOAD, 'Set the sliders from a settings file saved earlier'),
@@ -526,6 +528,7 @@ class Window(QtWidgets.QMainWindow):
                 b.setToolTip(tip)
                 grid.addWidget(b, row * 2 + 1, col)
         fl.addLayout(grid)
+        fl.addWidget(self.redraw_box())
         self.result = QtWidgets.QPlainTextEdit(readOnly=True, frameShape=QtWidgets.QFrame.NoFrame, visible=False)
         self.result.setWordWrapMode(QtGui.QTextOption.WrapAnywhere)
         self.result.setFixedHeight(110)
@@ -555,6 +558,16 @@ class Window(QtWidgets.QMainWindow):
         b.clicked.connect(lambda: fn())
         self.buttons[text] = b
         return b
+
+    def redraw_box(self):
+        self.redraw = QtWidgets.QCheckBox(REDRAW)
+        self.redraw.setToolTip('Have Content Manager draw the car\'s preview pictures again once its looks have changed.\n'
+                               'The old ones are kept with the car\'s other original files, and undoing puts them back.')
+        return self.redraw
+
+    def redrawn(self, car_dir):
+        """Ask for new preview pictures if the box is ticked. Returns the lines to add to the result."""
+        return [pictures.update(car_dir)] if self.redraw.isChecked() else []
 
     def say(self, text):
         self.statusBar().showMessage(text)
@@ -798,7 +811,10 @@ class Window(QtWidgets.QMainWindow):
         if isinstance(r, Exception):
             self.say('could not remove the kit')
             return self.show_result(f'Could not remove the kit: {r}')
-        self.show_result(f'{self.car.dir.name} is back to its original files.' if r else 'This car had no kit applied to it.')
+        lines = [f'{self.car.dir.name} is back to how it was without the kit.' if r else 'This car had no kit applied to it.']
+        if r and layers.shows(self.car.dir):                     # wheels stay on: the pictures still show the kit with them
+            lines += self.redrawn(self.car.dir)
+        self.show_result('\n'.join(lines))
         self.say('kit removed')
 
     def start_build(self, install):
@@ -839,7 +855,9 @@ class Window(QtWidgets.QMainWindow):
         if isinstance(placed, Exception):
             lines.append(f'Not installed: {placed}')
         elif placed:
-            lines.append(f'Installed to {placed}')
+            lines += [f'Installed to {placed}', *self.redrawn(placed)]
+        elif report.get('in_place'):
+            lines += self.redrawn(dst)
         self.show_result('\n'.join(lines))
         self.say('car modified' if report.get('in_place') else 'built and installed' if placed and not isinstance(placed, Exception) else 'built')
 
