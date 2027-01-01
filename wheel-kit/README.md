@@ -29,6 +29,8 @@ Or without the window:
 
 The wheels are one more layer over the backup the other tools share (`<car>\.actools_backup`), so they live alongside an aero kit or parts, and `--revert` leaves the car byte for byte as it was. A car made by `rhd-converter` is replaced when it is converted again: put the wheels back on afterwards.
 
+Tick **Update preview pictures** (or add `--update-pictures`) to have Content Manager redraw the car's preview pictures with the wheels on. Let it finish before changing the car again. The old pictures are kept in the same backup, and taking the wheels off puts them back; with an aero kit still on, the new ones stay and are redrawn if the box is ticked.
+
 ## What it does
 
 - Reads the space each axle leaves from the car's own model: rim width and position, brake caliper, hub. The new wheel keeps the old one's width and position and stays 4 mm clear of the caliper, so the split rim's lip is as deep as the car allows.

@@ -1,12 +1,14 @@
 """The window's work, checked without opening it: what it shows is what gets put on."""
 import json
 import shutil
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from acaero import model as AM
-from acrhd import layers
+from acrhd import layers, pictures
 from acrhd.paths import ac_root
+from PySide6 import QtWidgets
 
 from acwheels import build, gui, wheels
 
@@ -69,3 +71,35 @@ def test_says_why_wheels_do_not_fit(car):
         c.cache['space', axle, 18] = build.replace(f, clear=.232), seen | dict(caliper_radius=.229)
     with pytest.raises(AssertionError, match='front caliper reaches 229.0 mm .* use --size 19'):
         gui.wheel_draws(c, c.settings)
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    """The window, never shown, on a made-up car; and the cars it asks new preview pictures for."""
+    monkeypatch.setenv('QT_QPA_PLATFORM', 'offscreen')
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    asked = []
+    monkeypatch.setattr(pictures, 'update', lambda car: asked.append(car) or 'asked for pictures')
+    win = gui.Window(True)
+    win.car = SimpleNamespace(dir=tmp_path)
+    yield win, asked
+    win.deleteLater()
+    app.processEvents()
+
+
+def test_new_pictures_are_asked_for_only_when_ticked(window, tmp_path, monkeypatch):
+    win, asked = window
+    monkeypatch.setattr(win, 'sync', lambda: None)
+    done = dict(wheel='six_spoke', finish='white', size=18, models=['car.kn5'])
+    win.applied(done)
+    win.reverted(True)
+    assert not win.redraw.isChecked() and asked == []
+    win.redraw.setChecked(True)
+    win.applied(AssertionError('no room'))
+    assert asked == []
+    win.applied(done)
+    assert asked == [tmp_path] and 'asked for pictures' in win.result.toPlainText()
+    for kit_left in (False, True):                              # undone: only an aero kit left on still has to be drawn
+        monkeypatch.setattr(layers, 'shows', lambda car, left=kit_left: left)
+        win.reverted(True)
+        assert len(asked) == 1 + kit_left

@@ -19,6 +19,8 @@ LEGACY = '.acaero_backup'       # what acaero called it while it was the only to
 # parts first, so the aero is worked out for the car as the parts leave it, and wheels last, over the
 # model as the aero leaves it. It is called as fn(state, settings, say), changes the state and returns a report.
 LAYERS = {'parts': 'acparts.build:replay', 'aero': 'acaero.build:replay', 'wheels': 'acwheels.build:replay'}
+LOOKS = {'aero', 'wheels'}      # the layers that show: without one of them on, the car's own pictures are right again
+PICTURES = ('preview.jpg', 'preview.png')       # what Content Manager may write in a skin's folder
 
 
 @dataclass
@@ -98,6 +100,7 @@ def restore(car_dir):
             shutil.copy2(backup / rel, car / rel)
         for rel in m['created']:
             (car / rel).unlink(missing_ok=True)
+        _own_pictures(backup, m, car)
         if m['packed']:
             shutil.copy2(backup / 'data.acd', car / 'data.acd')
         if (car / 'data').is_dir():
@@ -109,6 +112,47 @@ def restore(car_dir):
         if (car / name).is_dir():
             shutil.rmtree(car / name)
     return m is not None
+
+
+def _own_pictures(backup, m, car):
+    """Give a car, or a copy of it, the preview pictures the car came with. A skin deleted since stays deleted."""
+    for rel, had in m.get('pictures', {}).items():
+        if not had:
+            (car / rel).unlink(missing_ok=True)
+        elif (car / rel).parent.is_dir():
+            shutil.copy2(backup / rel, car / rel)
+
+
+def _save_manifest(backup, m):
+    """Written whole or not at all: a backup is only as good as its manifest."""
+    new = backup / (MANIFEST + '.new')
+    new.write_text(json.dumps(m, indent=1), 'utf-8')
+    new.replace(backup / MANIFEST)
+
+
+def keep_pictures(car_dir):
+    """Before the preview pictures of a car changed in place are drawn again: keep the ones it has, unless they were
+    kept before, and note the skins that have none. Undo then puts them back. Does nothing to any other car."""
+    car = Path(car_dir)
+    backup, m = _manifest(car)
+    if not m:
+        return
+    pictures = m.setdefault('pictures', {})
+    for skin in sorted(p for p in car.glob('skins/*') if p.is_dir()):
+        for name in PICTURES:
+            rel = f'skins/{skin.name}/{name}'
+            if rel in pictures:
+                continue
+            pictures[rel] = (car / rel).is_file()
+            if pictures[rel]:
+                (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(car / rel, backup / rel)
+    _save_manifest(backup, m)
+
+
+def shows(car_dir):
+    """Whether the car carries a change that can be seen."""
+    return bool(LOOKS & set(applied(car_dir)))
 
 
 def _start(car):
@@ -141,6 +185,9 @@ def _rebuild(car_dir, layers, say):
 
     # nothing has been written so far: a layer that cannot be made leaves the car as it was. From here the folder
     # goes back to its originals, those about to be replaced are kept, and only then are the new files written.
+    # Pictures drawn again since go back on too, while there is still something on the car for them to show.
+    pictures = _manifest(car)[1].get('pictures', {}) if applied(car) and LOOKS & set(layers) else {}
+    redrawn = {rel: (car / rel).read_bytes() for rel in pictures if (car / rel).is_file()}
     restore(car)
     backup = car / BACKUP
     backup.mkdir()
@@ -154,9 +201,14 @@ def _rebuild(car_dir, layers, say):
     if folder:
         shutil.copytree(car / 'data', backup / 'data')
     # written last: a backup without its manifest is not trusted, so a crash before here leaves the car untouched
-    (backup / MANIFEST).write_text(json.dumps(dict(
+    _save_manifest(backup, dict(
         files=kept, created=sorted(set(state.extra) - set(kept)), packed=packed, folder=folder,
-        layers={n: layers[n] for n in reports}), indent=1), 'utf-8')
+        layers={n: layers[n] for n in reports}))
+    if pictures:
+        keep_pictures(car)
+        for rel in pictures:
+            if rel in redrawn:
+                (car / rel).write_bytes(redrawn[rel])
 
     for rel, data in state.extra.items():
         (car / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -192,3 +244,5 @@ def unchange(car_dir, copy):
         shutil.copy2(backup / rel, Path(copy) / rel)
     for rel in m['created'] if m else ():
         (Path(copy) / rel).unlink(missing_ok=True)
+    if m:
+        _own_pictures(backup, m, Path(copy))

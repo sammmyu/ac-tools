@@ -205,6 +205,7 @@ class Window(QtWidgets.QMainWindow):
     # the aero kit's own helpers: they only need say, finished, panel, buttons, q, gen, pump, view and tex_left
     group, button, say, _finished, pump_textures = (getattr(AG.Window, n) for n in ('group', 'button', 'say', '_finished', 'pump_textures'))
     show_result, work = AG.Window.show_result, AG.Window.work
+    redraw_box, redrawn = AG.Window.redraw_box, AG.Window.redrawn
 
     def __init__(self, software):
         super().__init__()
@@ -266,6 +267,7 @@ class Window(QtWidgets.QMainWindow):
             b.setToolTip(tip)
             row.addWidget(b)
         cc.addLayout(row)
+        cc.addWidget(self.redraw_box())
         self.result = QtWidgets.QPlainTextEdit(readOnly=True, frameShape=QtWidgets.QFrame.NoFrame, visible=False)
         self.result.setFixedHeight(110)
         cc.addWidget(self.result)
@@ -415,8 +417,8 @@ class Window(QtWidgets.QMainWindow):
         if isinstance(r, Exception):
             self.say('the wheels were not put on')
             return self.show_result(f'Not done: {r}')
-        self.show_result(f'{WHEEL_NAMES.get(r["wheel"], r["wheel"])} in {r["finish"]}, {r["size"]} inch, put on {self.car.dir.name}.\n'
-                         f'Models changed: {", ".join(r["models"])}')
+        self.show_result('\n'.join([f'{WHEEL_NAMES.get(r["wheel"], r["wheel"])} in {r["finish"]}, {r["size"]} inch, put on {self.car.dir.name}.',
+                                    f'Models changed: {", ".join(r["models"])}', *self.redrawn(self.car.dir)]))
         self.say('car modified')
 
     def start_revert(self):
@@ -431,7 +433,10 @@ class Window(QtWidgets.QMainWindow):
         if isinstance(r, Exception):
             self.say('the wheels were not taken off')
             return self.show_result(f'Not done: {r}')
-        self.show_result(f'{self.car.dir.name} has its own wheels back.' if r else 'This car had none of this tool\'s wheels on.')
+        lines = [f'{self.car.dir.name} has its own wheels back.' if r else 'This car had none of this tool\'s wheels on.']
+        if r and layers.shows(self.car.dir):                    # an aero kit stays on: the pictures still show the wheels with it
+            lines += self.redrawn(self.car.dir)
+        self.show_result('\n'.join(lines))
         self.say('wheels taken off')
 
 

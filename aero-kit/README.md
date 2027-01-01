@@ -28,6 +28,7 @@ Build without the editor:
 - Without `--install` it only builds into `aero-kit\build\` and renders pictures into `build\previews\`.
 - `--install` copies the built car next to the source car. An existing folder is only replaced if this tool created it (it contains `.acaero_generated`).
 - `--no-previews` skips the pictures. They need GPU OpenGL and are skipped automatically where it is missing, for example over Remote Desktop.
+- `--update-pictures` with `--install` or `--in-place` has Content Manager redraw the car's preview pictures; see Preview pictures.
 
 Tests (they use the BMW from the game install and skip without it; the game is found through Steam, or set `AC_ROOT` to the `assettocorsa` folder; set `ACAERO_TEST_CAR` to use another car):
 
@@ -55,6 +56,14 @@ Use in place for a car that is already your own variant, such as an RHD conversi
 - A car modified by an earlier version, with its backup in `.acaero_backup`, is picked up as it is.
 - A changed car no longer matches other people's copies online. Steam's "verify files" puts an official car back to stock; the leftover backup is then harmless, and applying or removing the kit still works.
 - Rebuilding a car with the tool that generated it (for example re-running the RHD converter with `--install`) replaces the folder and the kit with it.
+
+## Preview pictures
+
+Tick **Update preview pictures** before Install as new car or Modify this car, and Content Manager draws the preview of every enabled skin again once the kit is on. It is off by default.
+
+- Content Manager does the drawing, in its built-in Kunos style, which is framed like the game's own pictures. A mod that came with pictures in a style of its own will look different. It has to have been run on this PC before; it opens if it is closed.
+- It works on after this tool has finished. Let it finish before changing or undoing anything on the car.
+- On a car changed in place the old pictures go into the backup first, and Undo modification puts them back. If wheels from `wheel-kit` are still on the car, the new pictures stay instead, and are drawn again if the box is ticked.
 
 ## Rear wing options
 
