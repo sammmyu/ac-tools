@@ -419,6 +419,7 @@ class Window(QtWidgets.QMainWindow):
         g = part['grip']
         rows = [('Treadwear', f'{part["treadwear"]["value"]:g}'),
                 ('Tread depth', f'{part["tread_mm"]["value"]:g} mm'),
+                ('Hot pressure', f'{part["hot_pressure_psi"]["value"]:g} psi'),
                 ('Grip', f'{g["scale"]:.2f} × a {esc(doc["classes"][g["class"]]["name"])}'),
                 ('When hot', f'loses {100 * part["heat_fade"]["value"]:.1f}% of its grip above its window'),
                 ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s')]
