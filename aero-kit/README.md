@@ -71,7 +71,7 @@ These are generic shapes, not copies of any particular product.
 
 For a car that already has a fixed rear wing, such as the Kunos Cayman GT4. Off by default; set **Car's own wing** to "Take it off" in the Rear wing section, or put `"wing": {"replace_stock": true}` in a kit file. It only applies while the kit has a rear wing of its own.
 
-- **Model.** The tool finds the wing itself: a wide, slim piece at the back that stands clear of the body with nothing above it, plus the uprights, brackets and bolts that reach from it down to the boot. They are deleted from every level of detail, including the far ones that carry no kit, and the kit's wing is then fitted to the bare boot.
+- **Model.** The tool finds the wing itself: a wide, slim piece at the back that stands clear of the body with nothing above it, plus the uprights, brackets and bolts that reach from it down to the boot. A panel of the boot that the uprights stand on, such as a pop-up spoiler, stays. The wing is deleted from every level of detail, including the far ones that carry no kit, and the kit's wing is then fitted to the bare boot.
 - **Physics.** The game's data seldom has a section for the wing alone. A Kunos car has one section for the whole rear of the body (wing, spoiler lip and tail together), so the wing's part of it has to be estimated. **Its share of the rear downforce** says how much of that section's lift and drag goes with the wing: 70% by default, 0% leaves the car's own aero untouched, 100% takes all of it. On the GT4 the section makes 38 kg at 200 km/h, so 70% leaves 11 kg and the kit's wing is added to that.
 - **Setup menu.** The car's own "Rear wing" entry is removed, and the kit's wing takes its place on the AERO tab.
 
