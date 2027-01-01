@@ -14,7 +14,8 @@ from acrhd import formats as F
 from acrhd.build import model_key
 from acrhd.cockpit import components, convert, islands, lettered
 from acrhd.derive import (BAKED, CLEAR, EVEN, Box, Piece, Station, _balanced, _screens, cabin_extra, column_unit, cover, cowl_line, dumps, footwell,
-                          glyph_mask, in_front, keep_footrest, label_units, settings, word_units)
+                          glyph_mask, in_front, instrument_names, keep_footrest, label_units, outside_instruments, settings, word_units)
+from acrhd.driver import retarget_anim
 from acrhd.paths import ac_root
 
 
@@ -285,6 +286,62 @@ def test_both_stalks_follow_the_column_and_the_dash_keeps_its_switches():
     assert cowl_line(parts, column, st) == st.hub[0]                # the ring is centred on the wheel
     off = block([0.29, 0.79, 0.38], [0.42, 0.91, 0.44])             # a cowl centred 5 mm nearer the middle of the car
     assert abs(cowl_line([right, left, off], column, st) - 0.355) < 1e-9
+
+
+def needle(name, at):
+    """A needle: a node at its pivot holding a small mesh."""
+    v = np.zeros(3, F.VERT)
+    v['pos'], v['nrm'], v['tan'] = [[0, 0, 0], [0.02, 0, 0], [0, 0.02, 0]], [0, 0, 1], [1, 0, 0]
+    m = np.eye(4, dtype='f4')
+    m[3, :3] = at
+    return F.Node(1, name, 1, matrix=m, children=[F.Node(2, name + '_mesh', 1, flags=bytes(3), verts=v, idx=np.array([0, 1, 2], 'u2'), material=0)])
+
+
+def test_needles_the_patch_turns_are_instruments(tmp_path):
+    (tmp_path / 'extension').mkdir()
+    (tmp_path / 'extension' / 'ext_config.ini').write_text('[ANALOG_INDICATOR_...]\nINPUT = ENGINE_POWER\nNAME = POWER ; the needle\n'
+                                                           '[WOBBLY_BIT_0]\nNAME = PIPE\n[ANALOG_INDICATOR_1]\nNAME=TORQUE\n')
+    files = {'analog_instruments.ini': b'[RPM_INDICATOR]\nOBJECT_NAME=ARROW_RPM\n'}
+    assert instrument_names(files, tmp_path) == {'ARROW_RPM', 'POWER', 'TORQUE'} and instrument_names(files) == {'ARROW_RPM'}
+
+
+def test_a_needle_under_the_body_is_the_cabins_when_it_lies_in_the_cabin():
+    """A screen added to a car may hang under its body, not its cabin: its needles are found all the same, a
+    needle of that name out in the boot is not, and one under the cabin's node needs no finding."""
+    eye = np.eye(4, dtype='f4')
+    body = F.Node(1, 'BODY', 1, matrix=eye, children=[needle('POWER', [0.02, 0.76, 0.78]), needle('BOOST', [0.0, 0.6, -1.9])])
+    cabin = F.Node(1, 'COCKPIT_HR', 1, matrix=eye, children=[needle('ARROW_RPM', [0.4, 0.9, 0.6])])
+    kn5 = SimpleNamespace(root=F.Node(1, 'CAR', 1, matrix=eye, children=[cabin, body]))
+    inside = np.array([[-0.8, 0.1, -0.9], [0.8, 1.2, 1.0]])
+    assert outside_instruments(kn5, ['COCKPIT_HR'], {'POWER', 'BOOST', 'ARROW_RPM'}, inside, 1) == (['POWER'], ['POWER_mesh'])
+
+
+def test_a_screen_under_the_body_crosses_with_its_needles_pivots():
+    """Moved as a node, a screen takes its needles along as they hang in it, so each still turns about its own middle."""
+    eye = np.eye(4, dtype='f4')
+    power = needle('POWER', [0.04, 0, 0])
+    at = eye.copy()
+    at[3, :3] = [-0.02, 0.76, 0.78]
+    screen = F.Node(1, 'SCREEN', 1, matrix=at, children=[power])
+    kn5 = SimpleNamespace(root=F.Node(1, 'CAR', 1, matrix=eye, children=[F.Node(1, 'COCKPIT_HR', 1, matrix=eye, children=[]),
+                                                                       F.Node(1, 'BODY', 1, matrix=eye, children=[screen])]),
+                          materials=[(None, 'ksPerPixel', {'txDiffuse': 'screen.dds'}, 0)], textures={})
+    moved, alone = {}, {}
+    convert(kn5, dict(interior_roots=['COCKPIT_HR'], interior_extra=['SCREEN', 'POWER', 'POWER_mesh'], text_textures=[],
+                      groups=[dict(name='display', center=-0.02, yaw=8.0, z=0.78, nodes=['SCREEN'])]), [], moved, alone)
+    assert np.allclose(screen.matrix[3, :3], [0.02, 0.76, 0.78], atol=1e-6) and list(moved) == list(alone) == ['SCREEN']
+    assert np.allclose(power.matrix[3, :3], [0.04, 0, 0]) and np.allclose(power.children[0].verts['pos'][1], [0.02, 0, 0])
+
+    # the screen comes up out of the dash, 7 mm to one side and 20 cm up and back: in the mirrored cabin that is
+    # 7 mm to the other side, whatever angle the screen is built in at
+    up = at.astype('f8').copy()
+    up[3, :3] += [0.007, 0.2, -0.2]
+    was = F.Anim(1, [('SCREEN', np.array([at, up], '<f4')), ('POWER', np.array([power.matrix] * 2, '<f4'))])
+    now = dict(retarget_anim(was, moved, alone).tracks)
+    assert np.allclose(now['SCREEN'][0], screen.matrix, atol=1e-6) and np.allclose(now['SCREEN'][1][:3, :3], screen.matrix[:3, :3], atol=1e-6)
+    assert np.allclose(now['SCREEN'][1][3, :3], [0.013, 0.96, 0.58], atol=1e-6) and np.allclose(now['POWER'], power.matrix)
+    turned = dict(retarget_anim(was, moved).tracks)['SCREEN'][1][3, :3]     # a part inside a unit keeps its own motion
+    assert abs(turned[0] - 0.013) > 0.04
 
 
 def test_a_blank_screen_goes_with_the_dial_it_mirrors():

@@ -4,7 +4,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from acrhd import formats as F
-from acrhd.cockpit import convert
+from acrhd.cockpit import convert, world_pos
+from acrhd.driver import mirror_wiper_anim
 from acrhd.previews import views
 
 
@@ -68,3 +69,37 @@ def test_the_inside_mirror_keeps_its_picture_the_right_way_round(tmp_path):
 def test_the_dials_are_looked_at_from_the_drivers_eye():
     eye, hub = (0.35, 1.0, -0.2), (0.36, 0.75, 0.3)
     assert views(eye, hub, (0, 1, 1), {})['cluster'][0] == eye
+
+
+def turn(deg, axis):
+    """A 4x4 that turns row vectors about one of the axes."""
+    c, s_, m = np.cos(np.radians(deg)), np.sin(np.radians(deg)), np.eye(4)
+    i, j = [(1, 2), (2, 0), (0, 1)][axis]
+    m[i, i], m[i, j], m[j, i], m[j, j] = c, s_, -s_, c
+    return m
+
+
+def test_a_switch_that_turns_keeps_its_pivot_when_it_is_mirrored():
+    """A knob by the driver's door turns when the lights go on. Mirrored piece by piece it would land on the other
+    side with its pivot left behind, and swing across the car; with its frame reflected it turns in place, as the
+    mirror image of what it did."""
+    knob, _ = mesh = quads('KNOB_MESH', 'trim.dds', (-0.01, 0.02, -0.01, 0.01, 0.0))
+    at = turn(20, 0) @ turn(-15, 1)
+    at[3, :3] = [0.58, 0.57, 0.40]
+    node = F.Node(1, 'KNOB', 1, matrix=at.astype('f4'), children=[knob])
+    car = cabin(mesh)
+    car.root.children = [node]
+    on = (turn(75, 2) @ at).astype('f4')                    # lights on: the knob turned about its own axis
+    anim = F.Anim(1, [('KNOB', np.array([at, on], '<f4'))])
+    local = knob.verts['pos'].astype('f8').copy()
+    was = [np.c_[local, np.ones(4)] @ m.astype('f8') for m in (at, on)]
+
+    turned = set()
+    convert(car, settings(mirror_nodes=['KNOB']), [], reflected=turned)
+    assert turned == {'KNOB'} and np.linalg.det(node.matrix[:3, :3]) > 0
+    assert np.allclose(node.matrix[3, :3], [-0.58, 0.57, 0.40], atol=1e-6)
+    now = np.c_[knob.verts['pos'].astype('f8'), np.ones(4)]
+    for frame, before in zip(dict(mirror_wiper_anim(anim, turned).tracks)['KNOB'], was):
+        assert np.allclose((now @ frame.astype('f8'))[:, :3], before[:, :3] * [-1, 1, 1], atol=1e-5)
+    assert np.allclose(world_pos(knob, node.matrix.astype('f8')), was[0][:, :3] * [-1, 1, 1], atol=1e-5)
+

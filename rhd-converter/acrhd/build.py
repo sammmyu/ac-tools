@@ -159,7 +159,7 @@ def build(cfg, build_root):
 
     # models: named after the folder on most mods (then renamed with it), after the base car on Kunos upgrades
     models = [dst / p.name for p in model_files(src, files)]
-    moved, wiper_nodes = {}, set()
+    moved, alone, wiper_nodes = {}, {}, set()      # wiper_nodes: every node whose frame is reflected, wipers and others
     for p in models:
         k, log = F.read_car_kn5(p), []
         key = model_key(models[0], p)
@@ -167,7 +167,7 @@ def build(cfg, build_root):
         parts = cfg.get('lod_parts', {}).get(key, {})    # ... or, in a mesh that spans the car, into a few pieces of it
         own = dict(cfg, interior_extra=[*cfg['interior_extra'], *cfg.get('lod_interior', {}).get(key, ()), *parts], parts=parts)
         ext = exterior_symmetry(k, own)
-        convert(k, own, log, moved)
+        convert(k, own, log, moved, alone, wiper_nodes)
         if cfg['mirror_wipers']:
             wiper_nodes |= mirror_wipers(k, own, log)
         p.unlink()
@@ -205,7 +205,7 @@ def build(cfg, build_root):
         if names & wiper_nodes:
             a = mirror_wiper_anim(a, wiper_nodes)
         if names & set(moved):
-            a = retarget_anim(a, moved)
+            a = retarget_anim(a, moved, alone)
         if names & (wiper_nodes | set(moved)):
             p.write_bytes(F.ksanim_bytes(a))
 

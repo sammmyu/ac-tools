@@ -258,10 +258,44 @@ def swap_sides(kn5, pairs, log):
                 log.append(dict(mesh=c.name, action='rehang', group=f'{n.name}->{to.name}', texture='', verts=len(c.verts)))
 
 
-def convert(kn5, cfg, log, moved=None):
+def reframe(kn5, names):
+    """Reflect the frames of the named nodes, and of the nodes under them, moving nothing: each mesh is
+    rewritten for its new frame and stays where it was. A part that an animation turns (a light switch, a
+    gear lever off the car's middle) is mirrored piece by piece like the trim around it, which would leave
+    its pivot behind on the old side; with its frame reflected first, the pivot is where the mirrored part
+    will be, and the part's animation, reflected the same way, turns it there.
+    Returns the names of the nodes reflected. A node whose parent is not square to the car is left alone."""
+    done = set()
+    for n, w, path in list(kn5.root.walk()):
+        if n.cls != 1 or n.name not in names or not path or any(a.name in names for a in path):
+            continue
+        parent_w = np.linalg.inv(n.matrix.astype('f8')) @ w
+        if not np.allclose(S4 @ parent_w @ S4, parent_w, atol=1e-5):
+            continue
+        for m, mw, _ in list(n.walk(parent_w)):
+            if m.cls == 1:
+                done.add(m.name)
+                m.matrix = (S4 @ m.matrix.astype('f8') @ S4).astype('f4')
+            elif len(m.verts):
+                t = mw @ np.linalg.inv(S4 @ mw @ S4)        # from the old frame into the reflected one: a proper move
+                m.verts['pos'] = m.verts['pos'].astype('f8') @ t[:3, :3] + t[3, :3]
+                m.verts['nrm'] = m.verts['nrm'].astype('f8') @ t[:3, :3]
+                m.verts['tan'] = m.verts['tan'].astype('f8') @ t[:3, :3]
+                set_sphere(m)
+    return done
+
+
+def convert(kn5, cfg, log, moved=None, alone=None, reflected=None):
     """Edit kn5.root in place. log collects dicts, one per moved piece. moved collects, per slid transform
-    node, the matrix its local matrix was right-multiplied by (animations of that node need the same)."""
+    node, the matrix its local matrix was right-multiplied by (animations of that node need the same).
+    alone collects, for a node that is the whole of its unit, where it rested and what mirrors a step in its
+    parent's frame: an animation may carry such a unit through the cabin (see driver.retarget_anim).
+    reflected collects the names of the nodes whose frames were reflected (see reframe): their animations
+    need reflecting too."""
     swap_sides(kn5, cfg.get('swap_nodes', ()), log)
+    turned = reframe(kn5, cfg.get('mirror_nodes', ()))
+    if reflected is not None:
+        reflected |= turned
     inside, handled = cfg['interior_roots'], set()
     groups, glass = cfg['groups'], mirror_glass(cfg)
     tol = cfg.get('symmetry_tolerance', 0.001)
@@ -284,6 +318,8 @@ def convert(kn5, cfg, log, moved=None):
                 parent_w = np.linalg.inv(n.matrix.astype('f8')) @ w
                 if moved is not None:
                     moved[n.name] = parent_w @ group_move(g) @ np.linalg.inv(parent_w)
+                if alone is not None and g.get('nodes') == [n.name] and not g.get('boxes') and not g.get('meshes'):
+                    alone[n.name] = n.matrix[3, :3].astype('f8'), parent_w[:3, :3] @ S4[:3, :3] @ np.linalg.inv(parent_w[:3, :3])
                 n.matrix = (w @ group_move(g) @ np.linalg.inv(parent_w)).astype('f4')
                 handled.add(id(n))
                 for m, mw, _ in n.walk(parent_w):

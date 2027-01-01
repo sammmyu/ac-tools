@@ -61,6 +61,8 @@ STAND = 0.05, 0.12      # a footrest is at least this wide and this tall; a leve
 SPARE = 0.10            # with this much room between brake and footrest there is no clutch
 CLEAR = 0.02            # a footrest that is kept ends up this far from the brake
 BAKED = 10              # a distant mesh with this many lopsided pieces at the driver's place has the whole cabin in it
+SCREEN = 0.50           # the widest a lettered face may be to count as the screen its needles or bars sit on
+OFF_CENTRE = 0.02       # a part an animation turns has its frame reflected when its pivot is this far from the car's middle
 COWL = 0.0025           # stalks follow the column's cowl when it is centred this far or more from the wheel
 
 
@@ -453,8 +455,9 @@ class Station:
 # ---------------------------------------------------------------- units
 
 def _sweeps(q, at):
-    """Whether a piece is the face a needle pivoted at `at` sweeps: flat, and just behind the pivot."""
-    return q.flatness > 0.85 and q.size <= 0.35 and abs((at - q.mid) @ q.normal) < 0.03 \
+    """Whether a piece is the face a needle pivoted at `at` sweeps: flat, and just behind the pivot. A dial's
+    face is small; a screen with its picture on it may be wider (a display across the middle of the dash)."""
+    return q.flatness > 0.85 and q.size <= (SCREEN if q.text else 0.35) and abs((at - q.mid) @ q.normal) < 0.03 \
         and bool(np.all(at >= q.lo - 0.01) and np.all(at <= q.hi + 0.01))
 
 
@@ -497,15 +500,40 @@ def _screens(pieces, faces, line):
     return [q for q in pieces if q.unit is None and q.flatness > 0.85 and not any(q is f for f in faces) and any(twin(q, f) for f in faces)]
 
 
-def instrument_units(kn5, files, roots, pieces, st, side):
+def instrument_names(files, car=None):
+    """Names of the nodes the game turns or draws on: needles and digital displays from the car's data, and
+    the needles Custom Shaders Patch turns, which a car names under [ANALOG_INDICATOR_...] in its own
+    extension/ext_config.ini."""
+    named = set(ini_values(files, 'analog_instruments.ini', r'OBJECT_NAME\w*')) | set(ini_values(files, 'digital_instruments.ini', 'PARENT'))
+    patch = Path(car) / 'extension' / 'ext_config.ini' if car else None
+    if patch and patch.is_file():
+        for part in re.findall(r'(?ms)^[ \t]*\[[ \t]*ANALOG_INDICATOR[^\]\r\n]*\](.*?)(?=^[ \t]*\[|\Z)', patch.read_text('latin-1')):
+            named |= set(re.findall(r'(?im)^[ \t]*NAME[ \t]*=[ \t]*([^\s;]+)', part))
+    return named
+
+
+def outside_instruments(kn5, roots, named, inside, side):
+    """Instruments that hang outside the cabin's nodes and yet lie in the cabin (a screen that was added
+    under the body): their nodes' names, and the names of the meshes under those."""
+    lo, hi = inside.min(0) - 0.03, inside.max(0) + 0.03
+    nodes, meshes = [], []
+    for n, w, path in kn5.root.walk():
+        at = w[3, :3] * [side, 1, 1]
+        if n.cls == 1 and n.name in named and not any(a.name in roots for a in path) and np.all(at >= lo) and np.all(at <= hi):
+            nodes.append(n.name)
+            meshes += [m.name for m, _, _ in n.walk() if m.cls == 2 and len(m.idx)]
+    return list(dict.fromkeys(nodes)), list(dict.fromkeys(meshes))
+
+
+def instrument_units(kn5, files, roots, pieces, st, side, named=None, outside=()):
     """Needles and digital displays with the faces they sit on. The cluster behind the wheel is one unit
     when its dials are laid out the same left to right, so they keep their order; otherwise each dial is
     carried to the hole that was mirrored for it. A display elsewhere is a unit of its own."""
     flip = np.array([side, 1, 1])
-    named = set(ini_values(files, 'analog_instruments.ini', r'OBJECT_NAME\w*')) | set(ini_values(files, 'digital_instruments.ini', 'PARENT'))
+    named = instrument_names(files) if named is None else named
     seeds, empties = {}, {}
     for n, w, path in kn5.root.walk():
-        if n.cls != 1 or not any(a.name in roots for a in path) or any(a.name in WHEEL for a in path) or n.name in WHEEL:
+        if n.cls != 1 or not (any(a.name in roots for a in path) or n.name in outside) or any(a.name in WHEEL for a in path) or n.name in WHEEL:
             continue
         if n.name in named or n.name.startswith('ARROW_'):
             seeds[n.name] = w[3, :3] * flip
@@ -974,6 +1002,9 @@ def derive(car_dir):
         if parts:
             lod_parts[key] = parts
 
+    named = instrument_names(files, car)
+    outside, under = outside_instruments(main, roots, named, inside, side)
+    extra += [x for x in outside + under if x not in extra]
     pieces = scan(main, roots, extra, side)
     text_whole, shared = lettering(main, pieces)
     every = np.concatenate([q.p for q in pieces])
@@ -982,7 +1013,7 @@ def derive(car_dir):
     for q in pieces:
         if any(a.name in WHEEL for a in q.path):
             q.unit = 'wheel'
-    instruments = instrument_units(main, files, roots, pieces, st, side)
+    instruments = instrument_units(main, files, roots, pieces, st, side, named, outside)
     limit = min([0.25] + [float(st.radial(np.array([u['lo'], u['hi']]))[0].min()) - 0.02 for u in instruments if u['name'] in ('cluster', 'dial')])
     column = column_unit(pieces, st, limit)
     for q in column:
@@ -1048,11 +1079,25 @@ def derive(car_dir):
             g.update(yaw=round(u['yaw'], 2), z=round(u['z'], 4))
         # a node all of whose pieces go with the unit moves as a node, so its pivot and animations follow
         whole = set(u['nodes'])
-        for n, _, path in main.root.walk():
+        for n, w, path in main.root.walk():
             if n.cls == 1 and n.name not in roots and any(a.name in roots for a in path):
                 mine = [q for q in pieces if any(a is n for a in q.path)]
                 if mine and all(q.unit is u for q in mine):
                     whole.add(n.name)
+            elif n.cls == 1 and path and n.name not in roots and any(m.cls == 1 and m.name in outside for m, _, _ in n.walk()):
+                # outside the cabin's nodes only what was taken for an instrument is known to be the cabin's,
+                # so a node there goes whole when every mesh under it does
+                mine = [q for q in pieces if any(a is n for a in q.path)]
+                if mine and all(q.unit is u for q in mine) \
+                        and {id(q.node) for q in mine} == {id(m) for m, _, _ in n.walk() if m.cls == 2 and len(m.idx)}:
+                    whole.add(n.name)
+                    extra += [n.name] if n.name not in extra else []
+            elif n.cls == 1 and path and n.name in live and not any(a.name in roots for a in path):
+                # ... and so does one an animation moves that lies wholly on the unit (a marker on a screen's gauge)
+                pts = [world_pos(m, mw) * [side, 1, 1] for m, mw, _ in n.walk(np.linalg.inv(n.matrix.astype('f8')) @ w) if m.cls == 2 and len(m.idx)]
+                if pts and all(np.all(p >= u['lo'] - 0.005) and np.all(p <= u['hi'] + 0.005) for p in pts):
+                    whole.add(n.name)
+                    extra += [x for x in [n.name] + [m.name for m, _, _ in n.walk() if m.cls == 2 and len(m.idx)] if x not in extra]
         tops = [n.name for n, _, path in main.root.walk()
                 if n.cls == 1 and n.name in whole and not any(a.name in whole for a in path)]
         g['nodes'] = list(dict.fromkeys(tops))
@@ -1077,7 +1122,22 @@ def derive(car_dir):
         g.update(reseat=True, text_only=True, boxes=boxes(u['pieces'], [q for q in pieces if q.text]))
         groups.append(g)
 
+    # parts an animation turns about a pivot of their own, off the car's middle, that no unit carries: see cockpit.reframe
+    taken = {x for g in groups for x in g.get('nodes', ())} | set(wiper_nodes) | {x for pr in swaps for x in pr}
+    turning = []
+    for n, w, path in main.root.walk():
+        if n.cls != 1 or n.name not in live or n.name in roots or n.name in taken or not path or abs(w[3, 0]) < OFF_CENTRE \
+                or any(a.name in taken or a.name in turning for a in path) or any(m.cls == 1 and m.name in taken for m, _, _ in n.walk()):
+            continue
+        meshes = [m for m, _, _ in n.walk() if m.cls == 2 and len(m.idx)]
+        parent_w = np.linalg.inv(n.matrix.astype('f8')) @ w
+        if meshes and (any(a.name in roots for a in path) or all(m.name in extra for m in meshes)) \
+                and np.allclose(np.diag([-1.0, 1, 1, 1]) @ parent_w @ np.diag([-1.0, 1, 1, 1]), parent_w, atol=1e-5):
+            turning.append(n.name)
+
     cfg = dict(interior_roots=roots, interior_extra=[glob.escape(x) for x in extra])     # these are name patterns
+    if turning:
+        cfg['mirror_nodes'] = turning
     if lods:
         cfg['lod_interior'] = {k: [glob.escape(x) for x in v] for k, v in lods.items()}
     if lod_parts:
