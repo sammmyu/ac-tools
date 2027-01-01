@@ -161,6 +161,36 @@ def _hot_curve(rows, fade):
     return [(x, max(0.0, y - fade * min(1.0, max(0.0, x - edge) / FADE_OVER))) for x, y in rows]
 
 
+def _pressures(b, section, hot):
+    """A compound's text with its best grip at the tyre's own hot pressure, and the cold pressure it then starts on, or
+    None if it is left alone. Cold is as far under hot as the car has it, in the pit menu's whole psi. The game adds
+    PRESSURE_SPRING_GAIN to RATE for each psi over PRESSURE_STATIC, so RATE moves with it: the tyre is as stiff at any
+    given pressure as it was before."""
+    own = ini(b)[section]
+    ideal, static = num(own.get('PRESSURE_IDEAL')), num(own.get('PRESSURE_STATIC'))
+    if not ideal > static > 0:
+        return b, None
+    cold = round(hot - (ideal - static))
+    rate = num(own.get('RATE')) + (cold - static) * num(own.get('PRESSURE_SPRING_GAIN'))
+    if cold <= 0 or rate <= 0:
+        return b, None
+    for key, value in (('PRESSURE_IDEAL', hot), ('PRESSURE_STATIC', cold), ('RATE', rate)):
+        b = setv(b, section, key, fmt(value))
+    return b, cold
+
+
+def _warmers(files, t, index):
+    """The tyres file with its warmers at the temperature the tyre the car starts on grips best, and what they were
+    and are now. None for the second if the car does not set them or they are already that warm."""
+    was = num(ini(t).get('ADDITIONAL1', {}).get('BLANKETS_TEMP'), None)
+    curves = [ini(t).get(f'THERMAL_{sec}_{index}', {}).get('PERFORMANCE_CURVE') for _, sec in AXLES]
+    if was is None or not all(c in files for c in curves):
+        return t, None
+    rows = [table(text(files, c)) for c in curves]
+    best = min(min(x for x, y in r if y >= max(y for _, y in r) - 1e-6) for r in rows)     # the cooler end, so neither starts too hot
+    return (setv(t, 'ADDITIONAL1', 'BLANKETS_TEMP', fmt(best)), (was, best)) if best > was else (t, None)
+
+
 def _tyres(files, build, cat, profile, before, report):
     typed = {a: s for a, s in (build.tyre_size or {}).items() if s and s.strip()}
     if not build.tyres and not typed:
@@ -180,7 +210,7 @@ def _tyres(files, build, cat, profile, before, report):
         n = max(c['index'] for c in compounds(t)) + 1
         slug = re.sub(r'[^a-z0-9]', '', tyre['short'].lower())
         fade, wear = tyre['heat_fade']['value'], tyre['wear_rate']['value']
-        made, fits = {}, {}
+        made, fits, cold = {}, {}, {}
         for axle, sec in AXLES:
             b = block(t, sec + ref['suffix'])
             b = re.sub(r'\[[^\]]*\]', f'[{sec}_{n}]', b, count=1)
@@ -205,6 +235,8 @@ def _tyres(files, build, cat, profile, before, report):
                 was, now = grip(files, own, load), grip(files, ini(b)[f'{sec}_{n}'], load)
                 fits[axle] = dict(size=want[axle].text, was=stock.text, radius_mm=(want[axle].diameter - stock.diameter) / 2,
                                   grip_gain=now / was / factor - 1 if was and now else None)
+            if part_id:
+                b, cold[axle] = _pressures(b, f'{sec}_{n}', tyre['hot_pressure_psi']['value'])
             if wear != 1 and own.get('WEAR_CURVE', '') in files:    # the same wear comes in fewer kilometres
                 name = f'{slug}_wear_{axle}.lut'
                 assert name not in files, f'{name} already exists in the car data'
@@ -231,9 +263,16 @@ def _tyres(files, build, cat, profile, before, report):
         if [a for a in missing if a not in want]:
             report['notes'].append(f'{tyre["name"]} is not listed in this car\'s tyre size on ' +
                                    ' or '.join(a for a in missing if a not in want) + ': it is fitted in the car\'s own size all the same')
+        if all(cold.get(a) for a in made):
+            report['notes'].append(f'{tyre["name"]} grips best at {tyre["hot_pressure_psi"]["value"]:g} psi hot and starts on '
+                                   f'{cold["front"]} psi front, {cold["rear"]} psi rear cold; a setup saved before keeps its old pressures')
         fitted.append(dict(id=part_id, name=tyre['name'], index=n, made_from=ref['name'], grip_factor=factor, sizes=made, resized=fits))
+    t, warmed = _warmers(files, t, fitted[0]['index'])
     put(files, 'tyres.ini', t)
     report['parts']['tyres'] = fitted
+    if warmed:
+        report['notes'].append(f'the tyre warmers are set to {warmed[1]:g}°C, where the new tyre grips best, instead of {warmed[0]:g}°C; '
+                               'the tyres leave the pits at a higher pressure for it')
     moved = [f'{abs(x["radius_mm"]):.0f} mm {"higher" if x["radius_mm"] > 0 else "lower"} at the {a}'
              for a, x in fitted[0]['resized'].items() if abs(x['radius_mm']) >= 1]
     if moved:

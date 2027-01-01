@@ -135,6 +135,39 @@ def test_a_tyre_not_made_in_the_cars_size_is_fitted_with_a_note():
     assert 'not listed in this car\'s tyre size on front' in report['notes'][0]
 
 
+@pytest.mark.parametrize('was, now', [(50, 75), (90, 90)])
+def test_warmers_too_cool_for_the_new_tyre_are_raised_to_where_it_grips_best(was, now):
+    head = TYRES_HEAD + f'[ADDITIONAL1]\nBLANKETS_TEMP={was}\n\n'
+    out, report = fit(data(tyres=head + STREET + SEMIS), tyres=['yokohama-advan-a052'])
+    assert num(ini(text(out, 'tyres.ini'))['ADDITIONAL1']['BLANKETS_TEMP']) == now
+    assert any('warmers' in n for n in report['notes']) == (was != now)
+
+
+def test_a_car_that_does_not_set_its_warmers_is_left_to_the_game(files):
+    out, _ = fit(files, tyres=['yokohama-advan-a052'])
+    assert 'ADDITIONAL1' not in ini(text(out, 'tyres.ini'))
+
+
+def test_a_tyre_gets_its_own_pressures_and_is_as_stiff_at_any_one_pressure_as_before():
+    own = 'NAME=Semislicks\nRATE=400000\nPRESSURE_STATIC=33\nPRESSURE_SPRING_GAIN=12000\nPRESSURE_IDEAL=40'
+    files = data(tyres=TYRES_HEAD + STREET + SEMIS.replace('NAME=Semislicks', own))
+    out, report = fit(files, tyres=['yokohama-advan-a052'])
+    new = ini(text(out, 'tyres.ini'))
+    for sec in ('FRONT', 'REAR'):
+        x = new[f'{sec}_2']
+        assert (num(x['PRESSURE_IDEAL']), num(x['PRESSURE_STATIC'])) == (31, 24)
+        assert num(x['RATE']) + (31 - 24) * 12000 == 400000 + (31 - 33) * 12000
+        assert new[f'{sec}_1']['PRESSURE_IDEAL'] == '40', 'the tyre the car came with is untouched'
+    assert any('24 psi front' in n for n in report['notes'])
+
+
+def test_pressures_that_make_no_sense_are_left_alone():
+    own = 'NAME=Semislicks\nRATE=300000\nPRESSURE_STATIC=35\nPRESSURE_SPRING_GAIN=10000\nPRESSURE_IDEAL=2'
+    out, _ = fit(data(tyres=TYRES_HEAD + STREET + SEMIS.replace('NAME=Semislicks', own)), tyres=['yokohama-advan-a052'])
+    x = ini(text(out, 'tyres.ini'))['FRONT_2']
+    assert (x['PRESSURE_IDEAL'], x['PRESSURE_STATIC'], x['RATE']) == ('2', '35', '300000')
+
+
 E46 = 'mby_bmw_e46_m3'
 
 
