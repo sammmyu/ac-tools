@@ -18,6 +18,7 @@ GROW = 0.02             # the boxes are this much bigger than the pieces, so a s
 MIN_SPAN = 0.8          # a blade is at least this wide, or half the car's width if that is more
 MAX_CHORD, MAX_DEEP = 0.7, 0.30
 MIN_GAP = 0.04          # and stands at least this far clear of the body under it
+PANEL = 0.5             # a piece under the blade at least this wide that lies on the body is a panel of the body
 AHEAD = 0.10            # its middle is no further ahead of the rear axle than this: further is over the cabin
 LIGHTS = ('LIGHT', 'BRAKE')     # a lamp on the wing is named in lights.ini: taking its mesh away is not ours to do
 
@@ -136,10 +137,11 @@ def find_wing(m):
 
     shaped = (~fixed & ~sheer & (size[:, 0] >= max(MIN_SPAN, 0.5 * width)) & (size[:, 1] <= MAX_DEEP) & (size[:, 2] <= MAX_CHORD)
               & (np.abs(mid[:, 0]) <= 0.05) & (mid[:, 2] * f <= rear_z + AHEAD) & (lo[:, 1] >= hub_y))
+    over = lambda i: ((thi[:, 0] >= lo[i, 0]) & (tlo[:, 0] <= hi[i, 0])         # triangles above or below piece i
+                      & (thi[:, 2] >= lo[i, 2]) & (tlo[:, 2] <= hi[i, 2]))
     blades, floor = [], np.inf
     for i in np.flatnonzero(shaped):
-        over = (thi[:, 0] >= lo[i, 0]) & (tlo[:, 0] <= hi[i, 0]) & (thi[:, 2] >= lo[i, 2]) & (tlo[:, 2] <= hi[i, 2])
-        clear, under = _stands_clear(tris[of_tri == i], tris[over & (of_tri != i)])
+        clear, under = _stands_clear(tris[of_tri == i], tris[over(i) & (of_tri != i)])
         if clear:
             blades.append(int(i))
             floor = min(floor, under)
@@ -153,6 +155,11 @@ def find_wing(m):
     rlo[1] = min(rlo[1], floor) - 0.10                           # the feet of the uprights reach into the boot lid
     free = (lo >= rlo).all(1) & (hi <= rhi).all(1)
     free[blades] = False
+    # the uprights may stand on a loose panel of the deck (a pop-up spoiler, a grille): that is bodywork, and taking
+    # it leaves a hole. A bar that ties the uprights together is as wide, but has air under it
+    no_blade = ~np.isin(of_tri, blades)
+    for i in np.flatnonzero(free & ~fixed & (size[:, 0] >= PANEL) & (hi[:, 1] <= lo[blades, 1].min())):
+        free[i] = _stands_clear(tris[of_tri == i], tris[over(i) & no_blade & (of_tri != i)])[0]
     taken, new, kept = list(blades), list(blades), []
     while new:
         i = new.pop()

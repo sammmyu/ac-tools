@@ -115,6 +115,17 @@ def test_heater_lines_are_no_wing_but_a_sticker_goes_with_one():
     assert [n.name for n in m.root.children if n.cls == 2] == ['GEO_Chassis']
 
 
+def test_a_deck_panel_under_the_uprights_stays_but_a_bar_between_them_goes():
+    panel = ((0, 0.76, -1.9), (0.55, 0.02, 0.12))               # a pop-up spoiler lying in the boot
+    bar = ((0, 0.88, -1.9), (0.42, 0.01, 0.03))                 # ties the uprights together, clear of the boot
+    m = car(mesh('GEO_Chassis', [BODY, BLADE, *UPRIGHTS, bar]), mesh('GEO_Spoiler', [panel]))
+    w = S.find_wing(m)
+    assert (w.blades, w.pieces, w.kept) == (1, 4, [])
+    assert S.remove(m, w.boxes) == 4 * 12
+    assert len(m.root.find('GEO_Spoiler').idx) == 36, 'the boot has a hole where the wing stood'
+    assert top(m, 0, -1.9) == pytest.approx(0.78)
+
+
 def test_a_lamp_on_the_wing_stays():
     lamp = ((0, 1.0, -2.06), (0.2, 0.01, 0.01))                 # on the blade's trailing edge
     m = car(mesh('GEO_Chassis', [BODY, BLADE, *UPRIGHTS]), mesh('LIGHT_BRAKE_3', [lamp]))
