@@ -192,6 +192,17 @@ def test_a_tyre_that_reads_its_grip_from_tables_gets_its_own_scaled_ones():
     assert done['sizes'] == dict(front=None, rear='255/40R18'), 'from the real sizes, not the tread widths in the data'
 
 
+@pytest.mark.parametrize('leak, kept', [(0.0045, 0.0008), (0.0005, 0.0005)])
+def test_a_core_that_loses_its_heat_too_fast_is_held_to_the_patchs_own_example(leak, kept):
+    files = patch_tyres()
+    t = text(files, 'tyres.ini').replace('CARCASS_ROLLING_K=0.25', f'CARCASS_ROLLING_K=0.25\r\nCARCASS_TO_CORE=0.01\r\nCORE_TO_AMBIENT={leak}')
+    files['tyres.ini'] = t.encode('latin-1')
+    out, _ = fit(files, name=E46, tyres=['yokohama-advan-a052', 'yokohama-advan-neova-ad09'])
+    new = ini(text(out, 'tyres.ini'))
+    assert [num(new[f'THERMAL2_FRONT{s}']['CORE_TO_AMBIENT']) for s in ('', '_1', '_2')] == [leak, kept, kept], 'the car\'s own tyre is untouched'
+    assert 'CORE_TO_AMBIENT' not in new['THERMAL2_REAR_1'], 'nothing is added where the car does not set it'
+
+
 def test_a_grip_table_written_in_the_ini_itself_is_scaled_there():
     out, _ = fit(patch_tyres('(0=2.0|3000=1.5)'), name=E46, tyres=['yokohama-advan-neova-ad09'])
     assert ini(text(out, 'tyres.ini'))['FRONT_1']['DY_CURVE'] == '(0=1.9798|3000=1.48485)'

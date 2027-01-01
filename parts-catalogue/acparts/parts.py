@@ -19,6 +19,10 @@ HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the
 HEIGHT_MENU = (30, 10)          # mm the pit menu then lets it go down and up from there
 SPRING_LIMITS = (10, 600)      # N/mm a spring or wheel rate may be given as, which only keeps slips of the keyboard out
 FADE_OVER = 20.0                # a tyre that goes off when hot has lost its whole share this many degrees past its window
+# the most a tyre's core may lose to the outside air, as a share of what it takes from the carcass, in the patch's second
+# heat model. From the example in the patch's own wiki (CORE_TO_AMBIENT 0.002, CARCASS_TO_CORE 0.025): the core then
+# settles 93% of the way from the air's temperature to the carcass's
+CORE_LEAK = 0.08
 # where each damper adjuster goes on the pit menu's DAMPERS tab (row, help text), as the game's own race cars have them
 DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_REBOUND': (2, 'REBOUND'),
               'DAMP_FAST_REBOUND': (3, 'FREBOUND')}
@@ -179,6 +183,14 @@ def _pressures(b, section, hot):
     return b, cold
 
 
+def _core_heat(b, section):
+    """A tyre's second heat model with its core losing no more to the outside air than CORE_LEAK allows. One that loses
+    more runs cool and under its hot pressure however hard it is driven, and warmers are forgotten in a few minutes."""
+    own = ini(b)[section]
+    most = CORE_LEAK * num(own.get('CARCASS_TO_CORE'))
+    return setv(b, section, 'CORE_TO_AMBIENT', fmt(most, 6)) if 0 < most < num(own.get('CORE_TO_AMBIENT')) else b
+
+
 def _warmers(files, t, index):
     """The tyres file with its warmers at the temperature the tyre the car starts on grips best, and what they were
     and are now. None for the second if the car does not set them or they are already that warm."""
@@ -252,7 +264,8 @@ def _tyres(files, build, cat, profile, before, report):
             t = append(append(t, b), th)
             core = f'THERMAL2_{sec}'        # the patch's second heat model, on the cars that have it
             if core + ref['suffix'] in ini(t):
-                t = append(t, re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1))
+                b = re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1)
+                t = append(t, _core_heat(b, f'{core}_{n}') if part_id else b)
             made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle], want[axle].text if axle in want else tyre_size(profile, ref, axle))
         if not fitted:                                  # the car starts on the first tyre of the build
             t = setv(t, 'COMPOUND_DEFAULT', 'INDEX', n) if 'COMPOUND_DEFAULT' in ini(t) else append(t, f'[COMPOUND_DEFAULT]\nINDEX={n}')
