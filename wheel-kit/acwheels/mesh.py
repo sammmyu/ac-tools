@@ -5,8 +5,6 @@ A distance field is a function of points (n,2) that is positive inside the metal
 wound anticlockwise as seen from the side it faces.
 """
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
-from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.spatial import Delaunay, cKDTree
 
 
@@ -119,12 +117,11 @@ def fill(rings, sd, level, spacing, extra=None):
     return p, tri[mids.min(0) > level - 0.0012]
 
 
-def strip(rows, closed=True):
+def strip(rows):
     """Quads between successive rows (k,n,3) of points, closed round n. Faces left of the row direction going down."""
     k, n = rows.shape[:2]
     i = np.arange(k * n).reshape(k, n)
-    j = np.roll(i, -1, 1) if closed else i[:, 1:]
-    i = i if closed else i[:, :-1]
+    j = np.roll(i, -1, 1)
     a, b, c, d = i[:-1].ravel(), j[:-1].ravel(), i[1:].ravel(), j[1:].ravel()
     return rows.reshape(-1, 3), np.concatenate([np.c_[a, c, b], np.c_[b, c, d]])
 
@@ -166,45 +163,11 @@ def revolve(profile, n, phase=0.0):
     return p, t
 
 
-def patch(profile, a0, a1, n):
-    """Part of a turned profile between two angles, with uv: u along the angle, v along the profile."""
-    prof = np.asarray(profile, 'f8')
-    a = np.linspace(a0, a1, n)
-    rows = np.stack([np.c_[r * np.cos(a), r * np.sin(a), np.full(n, h)] for h, r in prof])
-    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(prof, axis=0), axis=1))]
-    uv = np.stack(np.broadcast_arrays(np.linspace(0, 1, n)[None, :], (s / s[-1])[:, None]), -1).reshape(-1, 2)
-    return *strip(rows, closed=False), uv
-
-
 def prism(centre, h0, h1, r, sides, phase=0.0, chamfer=0.0015, dome=0.0):
     """A bolt head or nut standing on a face from h0 up to h1."""
     prof = [(h0, r), (h1 - chamfer, r), (h1, r - chamfer), (h1 + dome, 1e-5)]
     p, t = revolve(prof[::-1], sides, phase)
     return p + [*centre, 0], t
-
-
-def lettering(text, width, height, font, slant=0.0, step=.0007):
-    """Words cut out as flat shapes, centred on the origin and stretched to the size given: (points (n,2), tri)."""
-    try:
-        f = ImageFont.truetype(font, 200)
-    except OSError:
-        f = ImageFont.load_default(200)
-    x0, y0, x1, y1 = f.getbbox(text)
-    lean, pad = int(slant * (y1 - y0)), 24
-    im = Image.new('L', (x1 - x0 + lean + 2 * pad, y1 - y0 + 2 * pad))
-    ImageDraw.Draw(im).text((pad - x0, pad - y0), text, font=f, fill=255)
-    if lean:
-        im = im.transform(im.size, Image.AFFINE, (1, slant, -lean - slant * pad, 0, 1, 0), Image.BICUBIC)
-    nx, ny = (round(k / .00005) for k in (width, height))       # twenty samples a millimetre
-    im = im.crop((pad, pad, im.size[0] - pad, im.size[1] - pad)).resize((nx, ny), Image.LANCZOS)
-    on = np.pad(np.asarray(im) > 127, 12)
-    d = (distance_transform_edt(on) - distance_transform_edt(~on)) * .00005
-    d = gaussian_filter(d, 1.0)
-    cx, cy = (on.shape[1] - 1) / 2, (on.shape[0] - 1) / 2
-
-    def sd(p):
-        return map_coordinates(d, [cy - p[:, 1] / .00005, cx + p[:, 0] / .00005], order=1, mode='nearest')
-    return fill(contours(sd, width / 2 + .0004, step, .00018), sd, 0.0, 0)
 
 
 def merge(parts):

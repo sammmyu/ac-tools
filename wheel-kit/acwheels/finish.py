@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import moderngl
 import numpy as np
 from acaero import model as AM
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from . import mesh as M
 
@@ -23,9 +23,6 @@ FINISH = {
     'barrel': ((168, 168, 170), .12, dict(ksAmbient=.24, ksDiffuse=.24, ksSpecular=.3, ksSpecularEXP=40, fresnelC=.14, fresnelEXP=3, fresnelMaxLevel=.40)),
     'steel': ((186, 188, 192), .15, dict(ksAmbient=.22, ksDiffuse=.22, ksSpecular=.6, ksSpecularEXP=90, fresnelC=.28, fresnelEXP=3, fresnelMaxLevel=.60)),
     'seal': ((18, 18, 19), .5, dict(ksAmbient=.30, ksDiffuse=.25, ksSpecular=.15, ksSpecularEXP=20, fresnelC=.01, fresnelEXP=4, fresnelMaxLevel=.05)),
-    'print': ((236, 234, 230), .25, dict(ksAmbient=.38, ksDiffuse=.36, ksSpecular=.2, ksSpecularEXP=40, fresnelC=.03, fresnelEXP=4, fresnelMaxLevel=.20)),
-    'engraved': ((104, 106, 112), .20, dict(ksAmbient=.30, ksDiffuse=.28, ksSpecular=.5, ksSpecularEXP=70, fresnelC=.12, fresnelEXP=3, fresnelMaxLevel=.40)),
-    'decal': (None, 1, dict(ksAmbient=.38, ksDiffuse=.36, ksSpecular=.2, ksSpecularEXP=40, fresnelC=.03, fresnelEXP=4, fresnelMaxLevel=.20)),
 }
 RESET = dict(ksEmissive=0, ksAlphaRef=0, useDetail=0, damageZones=0, dirt=0, isAdditive=0, sunSpecular=0, nmObjectSpace=0)
 
@@ -75,47 +72,6 @@ def ramp(kind):
     return np.broadcast_to(np.clip(np.array(colour) * f[:, None], 0, 255).astype('u1'), (8, 64, 3))
 
 
-DECALS = ('lip', 'maker', 'model', 'forged', 'origin')
-TEXT = dict(lip='BBS', maker='WedsSport', model='TC105X', forged='FORGED', origin='Made in Japan')    # as on the real wheels
-CELL = (512, 96)
-
-
-def _font(size, name='arialbi.ttf'):
-    try:
-        return ImageFont.truetype(name, size)
-    except OSError:
-        return ImageFont.load_default(size)
-
-
-def _word(text, size, fill, back, width):
-    """One word stretched to a width, on its background."""
-    f = _font(size)
-    box = f.getbbox(text)
-    im = Image.new('RGB', (box[2] - box[0] + 8, box[3] - box[1] + 8), back)
-    ImageDraw.Draw(im).text((4 - box[0], 4 - box[1]), text, font=f, fill=fill)
-    return im.resize((width, im.size[1]), Image.LANCZOS)
-
-
-def decal_sheet():
-    """Every marking, one above the other."""
-    paint = tuple(int(c * .93) for c in FINISH['anthracite'][0])
-    sheet = Image.new('RGB', (CELL[0], 768), paint)
-    for i, name in enumerate(DECALS):
-        y = i * CELL[1]
-        if name == 'lip':
-            sheet.paste((206, 20, 28), (0, y, CELL[0], y + CELL[1]))
-            word = _word(TEXT[name], 92, (244, 244, 244), (206, 20, 28), 400)
-        else:
-            word = _word(TEXT[name], 62, (186, 189, 194), paint, 430 if len(TEXT[name]) > 7 else 360)
-        sheet.paste(word, ((CELL[0] - word.size[0]) // 2, y + (CELL[1] - word.size[1]) // 2))
-    return np.asarray(sheet)
-
-
-def decal_uv(uv, name):
-    i = DECALS.index(name)
-    return np.c_[.004 + uv[:, 0] * .992, (i + .02 + uv[:, 1] * .96) * CELL[1] / 768]
-
-
 def dds(rgb, alpha=None):
     """Uncompressed DDS; the alpha channel replaces the opaque one the shared writer makes."""
     if alpha is None:
@@ -132,7 +88,7 @@ def dds(rgb, alpha=None):
 
 
 def texture(kind):
-    return AM.Texture(1, f'wheel_{kind}.dds', dds(decal_sheet() if kind == 'decal' else ramp(kind)))
+    return AM.Texture(1, f'wheel_{kind}.dds', dds(ramp(kind)))
 
 
 # ------------------------------------------------------------------ surfaces ready for a model
@@ -157,21 +113,10 @@ def surfaces(wheel, bake=True):
         a = ao[at:at + len(p)]
         at += len(p)
         out[part].append(Surface(k, p, n, np.c_[np.clip(a, .01, .99), np.full(len(p), .5)], t))
-    for p, t, uv, name in wheel.decals:
-        p, n, tri, uv = _smooth(p, t, decal_uv(uv, name))
-        out['rim' if name == 'lip' else 'centre'].append(Surface('decal', p, n, uv, tri))
     for part in out:                                            # one mesh per finish
         kinds = dict.fromkeys(s.kind for s in out[part])
         out[part] = [_join([s for s in out[part] if s.kind == k]) for k in kinds]
     return out
-
-
-def _smooth(p, t, uv):
-    fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
-    n = np.zeros_like(p)
-    for c in range(3):
-        np.add.at(n, t[:, c], fn)
-    return p, n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12), t, uv
 
 
 def _join(ss):

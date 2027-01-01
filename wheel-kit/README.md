@@ -1,6 +1,6 @@
 # wheel-kit
 
-Models aftermarket wheels, 18 or 19 inch, and puts them on a car, in place. Every mesh is generated from code; no game or mod assets are in here.
+Models aftermarket wheels, 18 or 19 inch, and puts them on a car, in place. Every mesh is generated from code; no game or mod assets are in here, and the wheels carry no maker's name or logo.
 
 | Wheel | What it is | Proportions from |
 | --- | --- | --- |

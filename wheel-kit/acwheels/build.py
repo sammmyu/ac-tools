@@ -283,8 +283,7 @@ class Set:
         def make():
             for other in wheels.FINISHES[self.name]:            # the same wheel in another colour needs no making again
                 if made := self.cache.get((self.name, other, self.sets[axle], detail.name)):
-                    swap = {other: self.finish, wheels.LETTERS[other]: wheels.LETTERS[self.finish]}
-                    return {part: [replace(s, kind=swap.get(s.kind, s.kind)) for s in ss] for part, ss in made[0].items()}, made[1]
+                    return {part: [replace(s, kind=self.finish if s.kind == other else s.kind) for s in ss] for part, ss in made[0].items()}, made[1]
             w = wheels.make(self.name, self.sets[axle], detail, self.finish)
             return finish.surfaces(w), w.blur
         return self._once((self.name, self.finish, self.sets[axle], detail.name), make)

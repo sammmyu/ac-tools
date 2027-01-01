@@ -55,7 +55,6 @@ NEAR, MID, FAR = Detail('near', 0.0028, 0.0042, 3, 120), Detail('mid', 0.0055, 0
 class Wheel:
     centre: dict = field(default_factory=dict)      # finish -> [(pos, tri)]: what the blurred disc replaces at speed
     rim: dict = field(default_factory=dict)         # finish -> [(pos, tri)]: what looks the same turning
-    decals: list = field(default_factory=list)      # (pos, tri, uv inside the decal, decal name)
     blur: list = field(default_factory=list)        # (h, r) profile of the blurred disc
 
 
@@ -191,12 +190,6 @@ def split_mesh(f: Fit, detail=NEAR):
         a, r = 90 * DEG, .2022                                                           # valve, through the outer half
         c = (r * np.cos(a), r * np.sin(a))
         w.centre['steel'] += [M.prism(c, seat + .004, seat + .0085, .0050, 6, 0, .0006), M.prism(c, seat + .008, seat + .0165, .0031, 10, 0, .0006)]
-        band = [(h + .0003, r - .0003) for h, r in outer if lip - .0135 - deep * .80 <= h and r <= .2145] if deep > .016 else None
-        band = band if band and len(band) > 1 else [(lip - .0003, .2250), (lip + .0002, .2292), (lip + .0004, .2332)]
-        half = 8.5 * DEG
-        for a in (160 * DEG, -20 * DEG):                                                 # two red stickers on the lip
-            q, t, uv = M.patch(band, a + half, a - half, 14)
-            w.decals.append((q, t[:, ::-1], np.c_[uv[:, 0], 1 - uv[:, 1]], 'lip'))
     w.blur = [(face + float(base(r)), r) for r in (.060, .085, .115, .145, .170)] + [(face - .0032, .183), (face - .0032, .1942)]
     return w
 
@@ -300,10 +293,6 @@ def ten_spoke(f: Fit, detail=NEAR):
     if near:
         a = -90 * DEG + 4 * DEG
         w.centre['steel'] += [M.prism((.2075 * np.cos(a), .2075 * np.sin(a)), tip - .011, tip + .002, .0031, 10, 0, .0006)]
-        for name, at, half in (('maker', 108, 10.5), ('model', 36, 8.0), ('forged', 180, 7.0), ('origin', -36, 10.0)):
-            band = [(float(slope(r)) + .0021, r) for r in (.2078, .2105, .2132)]
-            q, t, uv = M.patch(band, (at + half) * DEG, (at - half) * DEG, 24)
-            w.decals.append((q, t[:, ::-1], np.c_[uv[:, 0], 1 - uv[:, 1]], name))
     w.blur = [(float(spoke(r)), r) for r in (.060, .074, .088, .110, .145, .180, .207, .2165)]
     return w
 
@@ -311,7 +300,6 @@ def ten_spoke(f: Fit, detail=NEAR):
 # ------------------------------------------------------------------ six spoke
 
 SIX = np.arange(6) * 60 * DEG
-LETTERS = {'bronze': 'print', 'white': 'engraved'}        # finish -> that of its lettering
 SIX_WELL = .1995                                # where the openings end and the ledge inside the rim begins
 BOWL = .0723                                    # edge of the round hollow the bolts sit in
 _HALF = PchipInterpolator([.060, .085, .110, .150, .185, .2120], [.0300, .0268, .0232, .0203, .0210, .0228])
@@ -390,22 +378,12 @@ def six_spoke(f: Fit, detail=NEAR, paint='bronze'):
         body.append(M.revolve([(float(face(np.array(r))), r) for r in rows], 24 if detail.name == 'mid' else 14))
     w.centre[paint] = body
 
-    # one piece with the spokes: a deep groove, a ridge, the channel with the lettering, and the curled edge
+    # one piece with the spokes: a deep groove, a ridge, a channel, and the curled edge
     outer = [(ledge - .0020, .2098), (ledge - .0006, .2112), (ledge, .2128), (lip - .0148, .2146), (lip - .0128, .2164), (lip - .0095, .2179),
              (lip - .0055, .2192), (lip - .0042, .2205), (lip - .0046, .2219), (lip - .0072, .2231), (lip - .0088, .2243), (lip - .0088, .2300),
              (lip - .0076, .2318), (lip - .0045, .2331), (lip - .0012, .2339), (lip, .2351), (lip - .0006, .2364), (lip - .0028, FLANGE_R),
              (lip - .0060, .2368), (lip - .0080, .2350)]
     w.rim[paint] = [M.revolve(_thin(outer, detail), detail.turn), M.revolve(_thin(inner_half(f, join + .001, SIX_WELL + .0005), detail), detail.turn)]
-    if near:
-        words = []                                              # as on the real wheel: round the channel and along one spoke
-        for text, at, wide_, up in (('RAYS ENG', 150, .054, 1), ('FORGED', 30, .046, 1), ('MADE IN JAPAN', -30, .074, -1), ('S-PLUS', -150, .044, -1)):
-            q, t = M.lettering(text, wide_, .0036, 'ariblk.ttf')
-            a, r = at * DEG - up * q[:, 0] / .2271, .2271 + up * q[:, 1]                # upright from the centre, or from outside
-            words.append((np.c_[r * np.cos(a), r * np.sin(a), np.full(len(q), lip - .0085)], t))
-        for text, mid, v, size, font, slant in (('VOLK RACING', .137, .0016, (.088, .0112), 'impact.ttf', .22), ('O R I G I N A L', .137, -.0070, (.078, .0026), 'arialbd.ttf', 0)):
-            q, t = M.lettering(text, *size, font, slant)
-            words.append((np.c_[q[:, 0] + mid, q[:, 1] + v, face(q[:, 0] + mid) + .0003], t))
-        w.centre[LETTERS[paint]] = words
     w.blur = [(float(face(np.array(r))), r) for r in (.060, .0723, .0964, .1226, .1488, .1706, .182, .190)] + [(ledge + .002, .2037), (ledge + .0005, .2110)]
     return w
 
@@ -431,6 +409,5 @@ def make(name, f, detail=NEAR, finish=None):
     for part in (w.centre, w.rim):
         for kind in part:
             part[kind] = [(out(p), t) for p, t in part[kind]]
-    w.decals = [(out(p), t, uv, n) for p, t, uv, n in w.decals]
     w.blur = [(h, float(wider(np.array(r)))) for h, r in w.blur]
     return w
