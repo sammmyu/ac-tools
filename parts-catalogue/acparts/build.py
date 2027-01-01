@@ -196,6 +196,8 @@ def describe(report):
         out.append(f'coilovers: {c["name"]}, {how}')
         clicks = ', '.join(f'{k} {v}' for k, v in c['clicks'].items())
         out.append(f'  pit menu: ride height and {clicks} (clicks from full soft)')
+        if c.get('front_camber_deg'):
+            out.append('  pit menu: front camber now goes from {:g} to {:g} degrees; the car starts where it did'.format(*c['front_camber_deg']))
     if 'anti_roll_bars' in p:
         out.append(f'anti-roll bars: {p["anti_roll_bars"]["name"]}')
         for axle, x in p['anti_roll_bars']['axles'].items():

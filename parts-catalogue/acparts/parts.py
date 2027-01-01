@@ -13,6 +13,7 @@ from .car import (AXLES, DAMPING, G, UNIT, WHEELS, Car, append, bars, block, bra
                   pit_entry, power_curve, put, set_pit_entry, setv, table, table_text, text)
 
 GRIP = ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF')     # every number a compound's grip is read from
+GRIP_CURVES = ('DY_CURVE', 'DX_CURVE')      # or the tables of grip against load it is read from instead
 HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the car sits now
 HEIGHT_MENU = (30, 10)          # mm the pit menu then lets it go down and up from there
 FADE_OVER = 20.0                # a tyre that goes off when hot has lost its whole share this many degrees past its window
@@ -108,13 +109,31 @@ def reference(tyre, cars, cat, profile):
     return ref, target / grip
 
 
-def size_made(tyre, width, radius):
-    """The size this tyre is made in that matches a wheel's width and rolling radius, or None."""
+def size_made(tyre, width, radius, known=None):
+    """The size this tyre is made in that matches a wheel's width and rolling radius, or None. `known` is the size
+    the catalogue has for the car, for a car whose data gives the tread's width instead of the tyre's."""
+    if known:
+        return known if known in tyre.get('sizes', {}) else None
     for size, s in tyre.get('sizes', {}).items():
         m = re.fullmatch(r'(\d{3})/(\d{2})R(\d{2})', size)
         if m and int(m[1]) == round(width * 1000) and abs(s['diameter_mm'] - 2000 * radius) <= 8:
             return size
     return None
+
+
+def tyre_size(profile, compound, axle):
+    """The real size of one of the car's compounds, where the catalogue gives it."""
+    return (profile or {}).get('tyre_sizes', {}).get(compound['name'], {}).get(axle)
+
+
+def _scaled_curve(files, ref, factor):
+    """A grip-against-load table with its grip scaled: the text of a .lut file, or the one written in the ini
+    itself as (load=grip|load=grip)."""
+    if ref.startswith('('):
+        return re.sub(r'(=\s*)([\d.]+)', lambda m: m[1] + fmt(num(m[2]) * factor, 5), ref)
+    assert ref in files, f'the tyres take their grip from {ref}, which is not in the car data'
+    t = text(files, ref)
+    return table_text([(x, y * factor) for x, y in table(t)], eol(t), 5)
 
 
 def _hot_curve(rows, fade):
@@ -151,6 +170,14 @@ def _tyres(files, build, cat, profile, before, report):
             for key in GRIP:
                 if key in own and factor != 1:
                     b = setv(b, f'{sec}_{n}', key, fmt(num(own[key]) * factor, 4))
+            for key in GRIP_CURVES:     # a car built for the patch may read its grip from these and not from GRIP
+                if own.get(key) and factor != 1:
+                    curve = _scaled_curve(files, own[key], factor)
+                    if not own[key].startswith('('):
+                        name = f'{slug}_{key[:2].lower()}_{axle}.lut'
+                        assert name not in files, f'{name} already exists in the car data'
+                        files[name], curve = curve.encode('latin-1'), name
+                    b = setv(b, f'{sec}_{n}', key, curve)
             if wear != 1 and own.get('WEAR_CURVE', '') in files:    # the same wear comes in fewer kilometres
                 name = f'{slug}_wear_{axle}.lut'
                 assert name not in files, f'{name} already exists in the car data'
@@ -164,7 +191,10 @@ def _tyres(files, build, cat, profile, before, report):
                 files[name] = table_text(_hot_curve(table(text(files, curve)), fade), nl).encode('latin-1')
                 th = setv(th, f'THERMAL_{sec}_{n}', 'PERFORMANCE_CURVE', name)
             t = append(append(t, b), th)
-            made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle])
+            core = f'THERMAL2_{sec}'        # the patch's second heat model, on the cars that have it
+            if core + ref['suffix'] in ini(t):
+                t = append(t, re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1))
+            made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle], tyre_size(profile, ref, axle))
         if not fitted:                                  # the car starts on the first tyre of the build
             t = setv(t, 'COMPOUND_DEFAULT', 'INDEX', n) if 'COMPOUND_DEFAULT' in ini(t) else append(t, f'[COMPOUND_DEFAULT]\nINDEX={n}')
         if not all(made.values()):
@@ -196,6 +226,21 @@ def wheel_rates(part, cat, profile, now):
 
 def default_clicks(part):
     return {a['id']: a['baseline'] for a in part['adjusters']}
+
+
+def _camber(setup, sus, part, cat):
+    """The pit menu with the front camber opened as far as this kit's top mounts reach, and the (from, to) degrees
+    it then covers, or None if nothing changed. Only struts have top mounts that set camber. What the car starts
+    on, and a range that already reaches further, are left alone."""
+    reach = cat.coilovers['camber_mounts']['front']['most_negative_deg']
+    if 'front' not in part['camber_mounts'] or ini(sus)['FRONT'].get('TYPE') != 'STRUT':
+        return setup, None
+    opened = None
+    for wheel, _ in WHEELS['front']:
+        had = pit_entry(setup, f'CAMBER_{wheel}')
+        if had and had[0] > reach:
+            setup, opened = setv(setup, f'CAMBER_{wheel}', 'MIN', fmt(reach, 2)), (reach, had[1])
+    return setup, opened
 
 
 def _coilovers(files, build, cat, profile, before, report):
@@ -243,7 +288,7 @@ def _coilovers(files, build, cat, profile, before, report):
             sus = setv(sus, sec, key, fmt(value, 5))
             return value
 
-        rate = place('SPRING_RATE', round(rates[axle], -2), a0.rate)
+        rate = place('SPRING_RATE', round(rates[axle], -2), a0.spring)
         if num(old.get('PROGRESSIVE_SPRING_RATE')):         # the kit's springs are linear
             sus = setv(sus, sec, 'PROGRESSIVE_SPRING_RATE', 0)
 
@@ -282,6 +327,7 @@ def _coilovers(files, build, cat, profile, before, report):
         report['notes'].append(f'this car is already stiffer than {part["name"].lower()}: fitting them softens it')
     put(files, 'suspensions.ini', sus)
     if has_menu:
+        setup, done['front_camber_deg'] = _camber(setup, sus, part, cat)
         put(files, 'setup.ini', setup)
     report['parts']['coilovers'] = done
 

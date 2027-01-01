@@ -124,6 +124,8 @@ Changes in place go through the backup every tool here shares (`acrhd.layers`), 
 
 **Coilovers.**
 - Wheel rate is spring rate × motion ratio², with the ratios from the car's profile in the catalogue.
+- A car whose stock spring is progressive is read at the height it sits at, not at the spring's free length. The kit's springs are linear.
+- A kit with camber top mounts (Clubsport and Track) opens the pit menu's front camber to -3.5° on a car with front struts. The camber the car starts on, a range that already reaches further, and the rear are left alone.
 - The car is put back at the height it sat at, then moved by the ride-height setting.
 - The stops move with the damper, and a kit whose maker publishes extra bump travel gets it.
 - Each damper setting keeps the share of critical damping the car came with.
@@ -141,7 +143,7 @@ Changes in place go through the backup every tool here shares (`acrhd.layers`), 
 - If the car's pit menu has a brake balance entry, the new balance is put on one of its steps and the entry is moved to reach it, because the game holds the balance inside that entry.
 - Brake heat is not touched. Most of the game's cars, the M3 included, have none.
 
-**Tyres.** A new compound is added beside the car's own, so the originals stay selectable in the pits. It is a copy of the nearest compound with its grip numbers scaled. A tyre known to go off when hot gets its own grip-against-temperature table, and one that wears fast gets its own wear table.
+**Tyres.** A new compound is added beside the car's own, so the originals stay selectable in the pits. It is a copy of the nearest compound with its grip numbers scaled, and its tables of grip against load too on a car that uses them. A tyre known to go off when hot gets its own grip-against-temperature table, and one that wears fast gets its own wear table.
 
 **Weight.** Total mass only. Weight distribution and centre-of-gravity height are left alone.
 
@@ -173,5 +175,7 @@ To give another car real coilover springs, add its platform file with its motion
 - **Damper forces are estimated.** No maker publishes force curves for these kits on this car. The baseline is the car's own damping; published plots from Öhlins and MCS dampers on other cars sit close to it.
 - **Tyres are fitted in the car's own size.** Choosing a different size, with its effect on gearing and ride height, is not there yet.
 - **`HUB_MASS` is read as one wheel's unsprung mass.** That is how the game's race cars read; if a car means an axle pair by it, ride frequencies show about 5% high.
-- **Camber top mounts are not modelled.** The car keeps the camber range its pit menu already had.
+- **The camber range is one maker's figure for one car.** -3.5° is what Vorshlag's plates are listed at on the E46 M3; the same is used on every car with front struts.
+- **Progressive springs rest on an assumption.** Neither the game nor the Custom Shaders Patch documents how `PROGRESSIVE_SPRING_RATE` and `FIX_PROGRESSIVE_RATE` turn into force; the comments in `car.py` say how they are read here.
+- **The E46 M3 has no real coilover springs yet.** Its tyres are known to the catalogue, but its springs come from the tiers' ride frequencies. The grip of its stock Kumho V730 is a low-confidence figure.
 - **No telemetry in the shop.** To check a build on track, record a lap before and after and compare them with aero-kit's telemetry command.

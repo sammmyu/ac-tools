@@ -4,7 +4,7 @@ import math
 import pytest
 
 from acparts import catalogue
-from acparts.car import Car, bars, brakes, compounds, facts, ini, num, pit_entry, text
+from acparts.car import Car, bars, brakes, compounds, facts, ini, num, pit_entry, table, text
 from acparts.parts import Build, apply, brake_reach, card, default_clicks
 
 from conftest import BRAKES, CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
@@ -133,6 +133,36 @@ def test_a_tyre_not_made_in_the_cars_size_is_fitted_with_a_note():
     _, report = fit(files, tyres=['yokohama-advan-a052'])
     assert report['parts']['tyres'][0]['sizes'] == dict(front=None, rear='265/40R18')
     assert 'not listed in this car\'s tyre size on front' in report['notes'][0]
+
+
+E46 = 'mby_bmw_e46_m3'
+
+
+def patch_tyres(dy='dy.lut'):
+    """A car built for the patch: one named tyre, its grip in tables of grip against load, and a second heat model."""
+    t = TYRES_HEAD.replace('INDEX=1', 'INDEX=0') + STREET.replace('NAME=Street', 'NAME=Kumho Ecsta')
+    t = t.replace('DX_REF=1.25', f'DX_REF=1.25\nDX_CURVE=dx.lut\nDY_CURVE={dy}')
+    t += '[THERMAL2_FRONT]\nCARCASS_ROLLING_K=0.25\n\n[THERMAL2_REAR]\nCARCASS_ROLLING_K=0.26'
+    return data(tyres=t, **{'dy.lut': '0\t|\t1.5160\n3000\t|\t1.3288\n', 'dx.lut': '0|1.6\n3000|1.5\n'})
+
+
+def test_a_tyre_that_reads_its_grip_from_tables_gets_its_own_scaled_ones():
+    files = patch_tyres()
+    out, report = fit(files, name=E46, tyres=['yokohama-advan-a052'])
+    new, done = ini(text(out, 'tyres.ini')), report['parts']['tyres'][0]
+    assert done['made_from'] == 'Kumho Ecsta' and done['grip_factor'] == pytest.approx(1 / 0.99)
+    for axle, sec in (('front', 'FRONT_1'), ('rear', 'REAR_1')):
+        assert new[sec]['DY_CURVE'] == f'a52_dy_{axle}.lut' and new[sec]['DX_CURVE'] == f'a52_dx_{axle}.lut'
+        assert table(text(out, f'a52_dy_{axle}.lut')) == [(0, pytest.approx(1.5160 / 0.99, abs=1e-5)), (3000, pytest.approx(1.3288 / 0.99, abs=1e-5))]
+    assert new['FRONT']['DY_CURVE'] == 'dy.lut' and out['dy.lut'] == files['dy.lut'], 'the tyre the car came with is untouched'
+    assert new['THERMAL2_FRONT_1']['CARCASS_ROLLING_K'] == '0.25' and new['THERMAL2_REAR_1']['CARCASS_ROLLING_K'] == '0.26'
+    assert done['sizes'] == dict(front=None, rear='255/40R18'), 'from the real sizes, not the tread widths in the data'
+
+
+def test_a_grip_table_written_in_the_ini_itself_is_scaled_there():
+    out, _ = fit(patch_tyres('(0=2.0|3000=1.5)'), name=E46, tyres=['yokohama-advan-neova-ad09'])
+    assert ini(text(out, 'tyres.ini'))['FRONT_1']['DY_CURVE'] == '(0=1.9798|3000=1.48485)'
+    assert 'ad9_dy_front.lut' not in out
 
 
 # ---------------------------------------------------------------- coilovers
@@ -270,6 +300,56 @@ def test_fitting_a_softer_kit_than_the_car_has_is_said():
     stiff['suspensions.ini'] = stiff['suspensions.ini'].replace(b'SPRING_RATE=60000', b'SPRING_RATE=160000').replace(b'SPRING_RATE=45000', b'SPRING_RATE=120000')
     _, report = fit(stiff, name=OTHER, coilovers=dict(part='street'))
     assert any('already stiffer' in n for n in report['notes'])
+
+
+def progressive(fixed, rate=110000):
+    """The made-up car with a soft rear spring that stiffens as it is squeezed."""
+    files = data()
+    t = files['suspensions.ini'].replace(b'SPRING_RATE=45000\r\nPROGRESSIVE_SPRING_RATE=0', b'SPRING_RATE=27000\r\nPROGRESSIVE_SPRING_RATE=%d' % rate)
+    assert t != files['suspensions.ini']
+    files['suspensions.ini'] = t + (b'\r\n[_EXTENSION]\r\nFIX_PROGRESSIVE_RATE=1\r\n' if fixed else b'')
+    return files
+
+
+@pytest.mark.parametrize('fixed, share', [(True, 0.5), (False, 1.0)])
+def test_a_progressive_spring_is_read_at_the_height_the_car_sits_at(fixed, share):
+    rear = Car.read(progressive(fixed)).rear
+    x, load = rear.sag, rear.sprung * 9.81
+    assert 27000 * x + share * 110000 * x ** 2 == pytest.approx(load), 'the spring holds the car up'
+    assert rear.rate == pytest.approx(27000 + 2 * share * 110000 * x) and x < load / 27000
+    plain = Car.read(data()).rear
+    assert plain.rate == 45000 and plain.sag == pytest.approx(plain.sprung * 9.81 / 45000), 'a linear spring is as it was'
+
+
+def test_a_linear_kit_on_a_progressive_car_keeps_its_height_balance_and_damping():
+    files = progressive(True)
+    out, _ = fit(files, name=OTHER, coilovers=dict(part='track'))
+    was, car = Car.read(files), Car.read(out)
+    assert ini(text(out, 'suspensions.ini'))['REAR']['PROGRESSIVE_SPRING_RATE'] == '0' and car.rear.rate == car.rear.spring
+    assert (car.front.frequency + car.rear.frequency) / 2 == pytest.approx(2.7, rel=5e-3)
+    assert car.front.rate / car.rear.rate == pytest.approx(was.front.rate / was.rear.rate, rel=5e-3)
+    assert car.rear.height == pytest.approx(was.rear.height, abs=1e-4)
+    assert ratio(car.rear, 'DAMP_REBOUND') == pytest.approx(ratio(was.rear, 'DAMP_REBOUND'), rel=5e-3)
+
+
+CAMBER = ''.join(f'\n[CAMBER_{w}]\nSHOW_CLICKS=0\nTAB=ALIGNMENT\nNAME=CAMBER_{w}\nMIN={{0}}\nMAX={{1}}\nSTEP=1\n' for w in ('LF', 'RF', 'LR', 'RR'))
+
+
+@pytest.mark.parametrize('part, had, now', [('track', (-0.4, -0.4), (-3.5, -0.4)), ('clubsport', (-2.1, 0), (-3.5, 0)),
+                                            ('street', (-0.4, -0.4), (-0.4, -0.4)), ('track', (-5, -1), (-5, -1))])
+def test_top_mounts_open_the_front_camber_and_never_close_it(part, had, now):
+    files = data(setup=SETUP + CAMBER.format(*had))
+    out, report = fit(files, coilovers=dict(part=part))
+    setup = text(out, 'setup.ini')
+    assert pit_entry(setup, 'CAMBER_LF') == pit_entry(setup, 'CAMBER_RF') == (*now, 1)
+    assert pit_entry(setup, 'CAMBER_LR') == pit_entry(setup, 'CAMBER_RR') == (*had, 1), 'the rear is the car\'s own'
+    assert report['parts']['coilovers']['front_camber_deg'] == (now if now != had else None)
+
+
+def test_a_front_end_without_struts_keeps_its_camber_range():
+    files = data(setup=SETUP + CAMBER.format(-1, 0))
+    files['suspensions.ini'] = files['suspensions.ini'].replace(b'TYPE=STRUT', b'TYPE=DWB')
+    assert pit_entry(text(fit(files, coilovers=dict(part='track'))[0], 'setup.ini'), 'CAMBER_LF') == (-1, 0, 1)
 
 
 # ---------------------------------------------------------------- anti-roll bars

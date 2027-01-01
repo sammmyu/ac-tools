@@ -17,7 +17,7 @@ from . import catalogue
 from .car import Car, bars, brakes, compounds, ini, text
 from .catalogue import CATEGORIES
 from .parts import (HEIGHT_RANGE, Build, apply, bar_holes, brake_reach, default_clicks, kit_torque, pad_bite, reference, size_made,
-                    wheel_rates)
+                    wheel_rates, tyre_size)
 
 LOAD, SAVE = 'Load build…', 'Save build…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
@@ -191,6 +191,9 @@ class Window(QtWidgets.QMainWindow):
             self.say(f'{car.name} carries parts fitted here earlier: the shop shows that build')
         self.car_label.setText(str(car))
         self.platform.setText(f'The catalogue knows this car as the {esc(self.profile["name"])}: coilovers use a real kit\'s springs.'
+                              if 'motion_ratio' in (self.profile or {}) else
+                              f'The catalogue knows this car as the {esc(self.profile["name"])}, but has no real coilover springs for it: '
+                              'they are derived from its own corner weights.'
                               if self.profile else 'The catalogue has no fitment for this car: coilovers are derived from '
                               'the car\'s own corner weights, and tyres from what its compounds are called.')
         self.whole.setEnabled(True)
@@ -339,7 +342,9 @@ class Window(QtWidgets.QMainWindow):
         rows.append(('Click range', 'low-speed ×{} to ×{}, high-speed ×{} to ×{} of the baseline'.format(*doc['click_span']['slow'], *doc['click_span']['fast'])))
         return part['name'], rows, ['Damping keeps the share of critical damping the car came with, on the new springs. '
                                     f'A kit of this kind has camber top mounts: {part["camber_mounts"]}. '
-                                    'They are not modelled; the car keeps the camber range it has.']
+                                    + (f'On front struts they open the pit menu to {doc["camber_mounts"]["front"]["most_negative_deg"]:g} degrees of '
+                                       'camber if it did not reach that far; the rear range stays the car\'s own.'
+                                       if 'front' in part['camber_mounts'] else 'The car keeps the camber range it has.')]
 
     def anti_roll_bars_detail(self, doc, part):
         if part is None:
@@ -416,7 +421,7 @@ class Window(QtWidgets.QMainWindow):
                 ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s')]
         try:
             ref, factor = reference(part, cars, self.cat, self.profile)
-            made = [size_made(part, ref['width'][a], ref['radius'][a]) or 'not listed' for a in ('front', 'rear')]
+            made = [size_made(part, ref['width'][a], ref['radius'][a], tyre_size(self.profile, ref, a)) or 'not listed' for a in ('front', 'rear')]
             rows += [('On this car', f'the car\'s {esc(ref["name"])} compound with {100 * (factor - 1):+.1f}% grip'),
                      ('Made in the car\'s size', f'{made[0]} front, {made[1]} rear')]
             note = []

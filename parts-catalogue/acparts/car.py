@@ -110,19 +110,26 @@ def table_text(rows, nl, places=3):
 
 @dataclass
 class Axle:
-    rate: float         # wheel rate, N/m
+    spring: float       # SPRING_RATE, N/m: the wheel rate with the spring at its free length
     rod: float          # ROD_LENGTH, m: the suspension's travel at its design position
     bump_up: float      # m from the design position up to the hard stop
     packer: float       # travel in m at which the bump rubbers start to push back; 0 for none
     hub: float          # kg of each wheel's unsprung mass
     sprung: float       # kg each spring carries
     damping: dict       # DAMP_* -> N s/m at the wheel
+    rising: float = 0.0     # N/m2: a progressive spring pushes back with spring x travel + rising x travel squared
+
+    @property
+    def rate(self):
+        """Wheel rate where the car sits, N/m. A progressive spring is stiffer there than its SPRING_RATE says."""
+        return self.spring + 2 * self.rising * self.sag
 
     @property
     def sag(self):
         """Metres the spring is squeezed with the car at rest. The game counts travel from the spring's free
         length, so this is also the travel the car sits at."""
-        return self.sprung * G / self.rate
+        load = self.sprung * G
+        return 2 * load / (self.spring + math.sqrt(max(0.0, self.spring ** 2 + 4 * self.rising * load)))
 
     @property
     def frequency(self):
@@ -152,6 +159,10 @@ class Car:
         car = ini(text(files, 'car.ini'))
         sus = ini(text(files, 'suspensions.ini'))
         mass, share = num(car['BASIC']['TOTALMASS']), num(sus['BASIC']['CG_LOCATION'])
+        # How the game turns PROGRESSIVE_SPRING_RATE into force is not documented. This tool's understanding: the base
+        # game adds rate x travel squared, and the patch's FIX_PROGRESSIVE_RATE halves that, which makes the wheel
+        # rate SPRING_RATE + PROGRESSIVE_SPRING_RATE x travel, as the cars that use it work theirs out.
+        share_of = 0.5 if num(sus.get('_EXTENSION', {}).get('FIX_PROGRESSIVE_RATE')) else 1.0
         axles = {}
         for key, sec in AXLES:
             a = sus[sec]
@@ -160,7 +171,8 @@ class Car:
             load = mass * (share if key == 'front' else 1 - share) / 2
             assert load > hub > 0 and num(a.get('SPRING_RATE')) > 0, f'{sec}: the car\'s masses and wheel rate do not add up'
             axles[key] = Axle(num(a.get('SPRING_RATE')), num(a.get('ROD_LENGTH')), num(a.get('BUMPSTOP_UP')),
-                              num(a.get('PACKER_RANGE')), hub, load - hub, {k: num(a[k]) for k in DAMPING if k in a})
+                              num(a.get('PACKER_RANGE')), hub, load - hub, {k: num(a[k]) for k in DAMPING if k in a},
+                              share_of * num(a.get('PROGRESSIVE_SPRING_RATE')))
         return cls(mass, share, **axles)
 
     def axle(self, key):
@@ -229,8 +241,8 @@ def roll_share(files):
 
     The game pushes each wheel of an axle with the bar's rate times the difference in height between the two, so
     in roll a bar counts as twice its rate at each wheel."""
-    sus, arb = ini(text(files, 'suspensions.ini')), bars(files)
-    k = {key: (num(sus[sec].get('SPRING_RATE')) + 2 * arb[key]) * (num(sus[sec].get('TRACK'), 1.0) or 1.0) ** 2 for key, sec in AXLES}
+    sus, arb, car = ini(text(files, 'suspensions.ini')), bars(files), Car.read(files)
+    k = {key: (car.axle(key).rate + 2 * arb[key]) * (num(sus[sec].get('TRACK'), 1.0) or 1.0) ** 2 for key, sec in AXLES}
     return k['front'] / (k['front'] + k['rear'])
 
 
