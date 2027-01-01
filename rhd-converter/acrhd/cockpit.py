@@ -8,6 +8,7 @@ Every connected piece of interior geometry gets one of these actions:
   remove                    only where a group asks for it
 Everything is computed in world space and written back through the node's (unchanged) world matrix.
 """
+import re
 from collections import Counter
 from fnmatch import fnmatch
 
@@ -17,7 +18,10 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
+from . import acd
+
 S4 = np.diag([-1.0, 1, 1, 1])
+SAME_SURFACE = 0.002    # a label this much higher or lower after the move is over something else than it was
 
 
 def slide4(center, yaw=0.0, z=0.0):
@@ -154,33 +158,64 @@ def surfaces(kn5, cfg):
     return np.concatenate(out) if out else np.zeros((0, 3, 3))
 
 
-def standoff(tris, p, normal, reach=0.005):
-    """How far a label stands in front of the surface behind it (negative: buried), at its worst point.
-    None when nothing lies within reach of it."""
-    c = p.mean(0)
+def heights(tris, p, normal, reach=0.005):
+    """How far each corner of a label, and then its middle, stands in front of the surfaces within reach of it
+    (negative: buried), as a pair: the nearest surface, and the outermost that faces the way the label does and
+    so can hide it. inf where there is none."""
+    c, points = p.mean(0), len(p) + 1
     near = tris[np.linalg.norm(tris.mean(1) - c, axis=1) < np.ptp(p, axis=0).max() + 0.05]
-    if not len(near):
-        return None
+    nearest, outer = np.full(points, np.inf), np.full(points, np.inf)
     e1, e2 = near[:, 1] - near[:, 0], near[:, 2] - near[:, 0]
     h = np.cross(-normal, e2)
     a = (e1 * h).sum(1)
     ok = np.abs(a) > 1e-12
     f = np.where(ok, 1 / np.where(ok, a, 1), 0)
-    best = []
-    for o in np.vstack([p, c]):
+    facing = np.cross(e1, e2) @ normal > 0
+    for i, o in enumerate(np.vstack([p, c])):
         s = o - near[:, 0]
         u = f * (s * h).sum(1)
         q = np.cross(s, e1)
         v, d = f * (q @ -normal), f * (e2 * q).sum(1)   # d: distance from the point back to the surface
-        d = d[ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (np.abs(d) < reach)]
-        if len(d):
-            best.append(d[np.argmin(np.abs(d))])
-    return min(best) if best else None
+        hit = ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (np.abs(d) < reach)
+        if hit.any():
+            nearest[i] = d[hit][np.argmin(np.abs(d[hit]))]
+        outer[i] = d[hit & facing].min(initial=np.inf)
+    return nearest, outer
+
+
+def standoff(tris, p, normal, reach=0.005):
+    """How far a label stands in front of the surface behind it (negative: buried), at its worst point.
+    None when nothing lies within reach of it."""
+    low = heights(tris, p, normal, reach)[0].min()
+    return float(low) if np.isfinite(low) else None
+
+
+def lift(before, after):
+    """How far to raise a label that was carried over a mirrored surface, from its heights before and after, to
+    put it back at the height it had. None when it is not over the same surface any more.
+
+    The surface is the nearest one. Where two shells overlap that may now be the inner one, with the label out
+    of sight under the outer: one that had nothing over it and is now covered all over goes onto the outermost."""
+    (near, outer), (near_now, outer_now) = before, after
+    if not np.isfinite([near.min(), near_now.min()]).all() or abs(near.min() - near_now.min()) > SAME_SURFACE:
+        return None
+    by = near.min() - near_now.min()
+    if outer.min() >= 0 and (outer_now + by < 0).all() and abs(outer.min() - outer_now.min()) <= SAME_SURFACE:
+        by = outer.min() - outer_now.min()
+    return float(by)
 
 
 def face_normal(n, w, mask):
     v = (n.verts['nrm'][mask] @ w[:3, :3]).sum(0)
     return v / max(np.linalg.norm(v), 1e-12)
+
+
+def mirror_glass(cfg):
+    """Names of the meshes the game draws the view behind onto, from the car's data/mirrors.ini."""
+    if 'source' not in cfg:
+        return set()
+    ini = acd.load_data(cfg['source']).get('mirrors.ini', b'').decode('latin-1')
+    return set(re.findall(r'(?m)^NAME[ \t]*=[ \t]*([^\s;]+)', ini))
 
 
 def swap_sides(kn5, pairs, log):
@@ -228,7 +263,7 @@ def convert(kn5, cfg, log, moved=None):
     node, the matrix its local matrix was right-multiplied by (animations of that node need the same)."""
     swap_sides(kn5, cfg.get('swap_nodes', ()), log)
     inside, handled = cfg['interior_roots'], set()
-    groups = cfg['groups']
+    groups, glass = cfg['groups'], mirror_glass(cfg)
     tol = cfg.get('symmetry_tolerance', 0.001)
 
     def note(node, action, group, p, tex, center=None):
@@ -236,7 +271,7 @@ def convert(kn5, cfg, log, moved=None):
                         lo=p.min(0).round(3).tolist(), hi=p.max(0).round(3).tolist()))
 
     def is_interior(n, path):
-        return any(a.name in inside for a in path) or any(fnmatch(n.name, e) for e in cfg['interior_extra'])
+        return n.name in inside or any(a.name in inside for a in path) or any(fnmatch(n.name, e) for e in cfg['interior_extra'])
 
     nodes = list(kn5.root.walk())
     backing, seated = surfaces(kn5, cfg), []
@@ -264,7 +299,7 @@ def convert(kn5, cfg, log, moved=None):
         text = lettered(kn5, cfg, n, comp)
         isl = islands(n) if tex in cfg.get('text_regions', {}) else None    # printed faces of solid pieces
         faces = lettered(kn5, cfg, n, isl, whole=False) if isl is not None else None
-        gone = np.zeros(len(n.verts), bool)
+        gone, back = np.zeros(len(n.verts), bool), np.zeros(len(n.verts), bool)
         by_name = next((g for g in groups if any(fnmatch(n.name, x) for x in g.get('meshes', ()))), None)
         only = cfg.get('parts', {}).get(n.name)         # a mesh spanning the car: just the cabin pieces baked into it
         for c in range(comp.max() + 1):
@@ -284,7 +319,7 @@ def convert(kn5, cfg, log, moved=None):
             own = own_slide(p, face_normal(n, w, mask), tol) if readable and not g else None
             if g or own is not None:                # carried over a face that is mirrored under it: see 3
                 if readable and (not g or g.get('reseat')):
-                    seated.append((n, w, mask, standoff(backing, p, face_normal(n, w, mask)), len(log)))
+                    seated.append((n, w, mask, heights(backing, p, face_normal(n, w, mask)), len(log)))
             if g:
                 transform(n, w, mask, group_move(g))
                 note(n, 'slide', g['name'], p, tex, g['center'])
@@ -293,13 +328,18 @@ def convert(kn5, cfg, log, moved=None):
                 note(n, 'slide', 'auto', p, tex, float(p[:, 0].min() + p[:, 0].max()) / 2)
             else:
                 transform(n, w, mask, S4, flip_uv=readable)
-                note(n, 'uvflip' if readable else 'mirror', '', p, tex)
-                if not readable and faces is not None:      # a solid piece is mirrored whole, then each printed
+                turn = n.name in glass and not readable
+                back |= mask & turn
+                note(n, 'uvflip' if readable or turn else 'mirror', '', p, tex)
+                if not (readable or turn) and faces is not None:    # a solid piece is mirrored whole, then each printed
                     for i in np.unique(isl[mask]):          # face has its picture turned back within its patch
                         if faces[i]:
                             u = n.verts['uv'][isl == i, 0]
                             n.verts['uv'][isl == i, 0] = u.min() + u.max() - u
                             log[-1]['faces'] = log[-1].get('faces', 0) + 1
+        if back.any():                          # an inside mirror shows one picture over the whole glass, whatever
+            u = n.verts['uv'][back, 0]          # its texture is called and however many pieces it is in
+            n.verts['uv'][back, 0] = u.min() + u.max() - u
         if gone.any() and not gone.all():
             for i, (m, mw, mask, was, at) in enumerate(seated):
                 if m is n:
@@ -314,13 +354,13 @@ def convert(kn5, cfg, log, moved=None):
         backing = surfaces(kn5, cfg)
         for n, w, mask, was, at in seated:
             normal = face_normal(n, w, mask)
-            now = standoff(backing, world_pos(n, w)[mask], normal)
-            if was is None or now is None or abs(was - now) > 0.002:    # not the same surface: leave it
+            by = lift(was, heights(backing, world_pos(n, w)[mask], normal))
+            if by is None:
                 continue
-            lift = np.eye(4)
-            lift[3, :3] = normal * (was - now)
-            transform(n, w, mask, lift)
-            log[at]['reseated_mm'] = round(float(was - now) * 1000, 3)
+            up = np.eye(4)
+            up[3, :3] = normal * by
+            transform(n, w, mask, up)
+            log[at]['reseated_mm'] = round(by * 1000, 3)
             set_sphere(n)
 
 

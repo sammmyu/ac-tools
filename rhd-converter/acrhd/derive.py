@@ -4,14 +4,17 @@ Everything is measured on the most detailed model with the driver on +X (a right
 looked at through a mirror and the numbers turned back at the end). What is found:
 
   cabin        the COCKPIT_HR / COCKPIT_LR nodes, plus lopsided meshes at the driver's place outside them;
-               from a distant model whose one mesh spans the car, only the pieces at the driver's place
+               from a mesh that spans the car, only the pieces at the driver's place, or the whole cabin
+               where a distant model has it baked in
   lettering    textures that are only ever used one way round, on flat pieces, and show small sharp shapes
-  wheel        the STEER_HR / STEER_LR nodes, and loose pieces on the column behind the rim (stalks)
+  wheel        the STEER_HR / STEER_LR nodes, and loose pieces on the column behind the rim (stalks),
+               which follow the cowl where that is not centred on the wheel
   instruments  needles and digital displays named in the car's data, with the faces they sit on
-  pedals       small pieces in the driver's footwell that the passenger's lacks; one out by the door is a
-               footrest and is removed, because its place beside the tunnel is where the clutch ends up
+  pedals       small pieces in the driver's footwell that the passenger's lacks, and what they hang from; a
+               plate out by the door is a footrest. With a clutch it is removed, because its place beside
+               the tunnel is where the clutch ends up; without one it stays
   labels       lettered pieces that mirror each other about a line of their own (a heater panel, a row of
-               radio buttons) cross as one unit, so they keep their order
+               radio buttons) cross as one unit, so they keep their order; so does a word in several pieces
   wipers       the nodes the wiper animation moves at the front of the car
   door cards   animated mirror-image nodes inside the cabin
 
@@ -43,16 +46,22 @@ WHEEL = ('STEER_HR', 'STEER_LR')
 ASYM = 0.02             # a mirrored vertex this far from the nearest real one is not a mirror image
 LABEL = 0.06            # lettered pieces up to this size are labels, which can pair up
 PANEL = 0.30            # labels further apart than this are not on one panel
+WORD = 2.5              # pieces that touch are a word when they run this many times as long as they are tall
 ROW = 0.003             # labels in one row agree this well in height and depth
 PLANE = 0.0025          # pairs agreeing this well on their centre line share it
 DEDICATED = 0.15        # a texture that is nothing but lettering covers no more of the cabin than this, in square metres
 SHEET = 0.30            # a shared sheet holds lettering when this share of its pieces are lettered, or some clearly are
-GRAIN = 400, 0.60, 0.30 # a texture with more sharp shapes than this, over this much of it, is grain and not lettering;
+GRAIN = 400, 0.75, 0.30 # a texture with more sharp shapes than this, over this much of it, is grain and not lettering;
                         # the last is for one that repeats across its pieces, as a material does
 CLUSTER = 0.25          # instruments this close to the column's line, sideways, are the cluster behind the wheel
 EVEN = 0.82             # a cluster's dials are laid out the same left to right when this much of their ground matches
 ALONE = 0.10            # two labels with no others in their row are a unit only this close together
-REACH = 0.19            # pedals lie this close to the column's line; unmatched pieces further out are a footrest
+REACH = 0.19            # pedals lie this close to the column's line; unmatched pieces further out may be a footrest
+STAND = 0.05, 0.12      # a footrest is at least this wide and this tall; a lever or a switch by the door is not
+SPARE = 0.10            # with this much room between brake and footrest there is no clutch
+CLEAR = 0.02            # a footrest that is kept ends up this far from the brake
+BAKED = 10              # a distant mesh with this many lopsided pieces at the driver's place has the whole cabin in it
+COWL = 0.0025           # stalks follow the column's cowl when it is centred this far or more from the wheel
 
 
 @dataclass(eq=False)
@@ -74,6 +83,7 @@ class Piece:
     isl: np.ndarray = None  # the island each triangle belongs to (m,): see cockpit.islands
     text: bool = False      # carries lettering: see lettering()
     ink: float = 0.0        # share of its surface that shows small sharp shapes
+    deep: float = 0.0       # how far down the steering column it reaches: see column_unit()
     unit: object = None
     lo: np.ndarray = field(init=False)
     hi: np.ndarray = field(init=False)
@@ -274,15 +284,16 @@ def lettering(kn5, pieces):
             continue
         qs = [q for q in qs if q.area > 0]
         area, ways = sum(q.area for q in qs), sum(q.upos + q.uneg for q in qs)
-        if tex not in kn5.textures or area < 2e-4 or not ways:
+        if tex not in kn5.textures or area < 5e-5 or not ways:
             continue
         repeats = sum(q.area for q in qs if np.ptp(q.uv.reshape(-1, 2), 0).max() > 1) > 0.2 * area
         count, mask = glyph_mask(kn5.textures[tex], any(q.cutout for q in qs))
-        if count < 5 or (count > GRAIN[0] and mask.mean() > GRAIN[2 if repeats else 1]):    # nothing sharp, or grain all over
+        if count < (5 if area > 2e-4 else 10) or (count > GRAIN[0] and mask.mean() > GRAIN[2 if repeats else 1]):    # nothing sharp, or grain all over
             continue
         one_way = max(sum(q.upos for q in qs), sum(q.uneg for q in qs)) / ways
         printed = one_way >= 0.8 and sum(q.area for q in qs if q.flat) >= 0.6 * area
-        cut_out = one_way >= 0.999 and any(q.cutout for q in qs)
+        seam = sum(q.area for q in qs if np.ptp(q.uv.reshape(-1, 2), 0).max() > 3) > 0.5 * area     # stitches, over and over
+        cut_out = one_way >= 0.999 and any(q.cutout for q in qs) and not seam
         if area <= DEDICATED and (printed or cut_out):
             whole.append(tex)
             continue
@@ -477,6 +488,15 @@ def _balanced(faces, line, cell=0.002):
     return float((grid & grid[:, ::-1]).sum() / max((grid | grid[:, ::-1]).sum(), 1))
 
 
+def _screens(pieces, faces, line):
+    """Blank screens that the game draws on: there is nothing on them in the model, but each is the twin of a
+    dial on the other side of the cluster's line, and belongs with the dials."""
+    def twin(q, f):
+        return abs(q.lo[0] + f.hi[0] - 2 * line) < 0.006 and abs(q.hi[0] + f.lo[0] - 2 * line) < 0.006 \
+            and np.abs(np.r_[q.lo[1:] - f.lo[1:], q.hi[1:] - f.hi[1:]]).max() < 0.006
+    return [q for q in pieces if q.unit is None and q.flatness > 0.85 and not any(q is f for f in faces) and any(twin(q, f) for f in faces)]
+
+
 def instrument_units(kn5, files, roots, pieces, st, side):
     """Needles and digital displays with the faces they sit on. The cluster behind the wheel is one unit
     when its dials are laid out the same left to right, so they keep their order; otherwise each dial is
@@ -540,7 +560,11 @@ def instrument_units(kn5, files, roots, pieces, st, side):
     if cluster := sorted(x for x in seeds if behind_wheel(seeds[x])):
         chain, faces, lo, hi = gather(cluster, True)
         line = _line(pieces, lo, hi, st.hub[0])
-        if _balanced([q for q in chain if q.flatness > 0.85 and q.size >= 0.04 and not any(a.name in cluster for a in q.path)], line) >= EVEN:
+        plates = [q for q in chain if q.flatness > 0.85 and q.size >= 0.04 and not any(a.name in cluster for a in q.path)]
+        if screens := _screens(pieces, plates, line):       # a twin each side: the cluster faces straight back
+            chain, plates, faces = chain + screens, plates + screens, []
+            lo, hi = bounds(screens, [lo, hi])
+        if _balanced(plates, line) >= EVEN:
             units.append(unit('cluster', cluster, chain, faces, lo, hi, line))
         else:
             single = [('dial', s) for s in apart(cluster, 0.05)]
@@ -549,23 +573,47 @@ def instrument_units(kn5, files, roots, pieces, st, side):
     return units
 
 
+def _own_line(q, st, within):
+    """The centre line of a piece that wraps round the column and is the same left to right,
+    to `within`, else None."""
+    x = q.mid[0]
+    if abs(x - st.hub[0]) > 0.015 or q.hi[0] - q.lo[0] < 0.04 or st.radial(q.p)[1].min() > 0.10:
+        return None
+    return float(x) if np.percentile(cKDTree(q.p).query(q.p * [-1, 1, 1] + [2 * x, 0, 0])[0], 95) < within else None
+
+
+def cowl_line(pieces, stalks, st):
+    """Where the stalks' unit is centred. The cowl they come out of is mirrored with the dash, so when a
+    car's cowl is not centred on its wheel they have to follow the cowl; otherwise they go with the wheel.
+    Of several pieces round the column, the one nearest the wheel's line decides."""
+    lo, hi = bounds(stalks)
+    lines = [x for q in pieces if q.unit is None and gap(q.lo, q.hi, lo, hi) < 0.01 and (x := _own_line(q, st, 0.002)) is not None]
+    x = min(lines, key=lambda x: abs(x - st.hub[0]), default=float(st.hub[0]))
+    return x if abs(x - st.hub[0]) >= COWL else float(st.hub[0])
+
+
 def column_unit(pieces, st, limit):
     """Loose pieces on the steering column, between the rim and the instruments: stalks and their labels.
 
     A stalk starts at the column, so what counts is a piece reaching in towards the column's line, plus
-    whatever touches one (the caps and lettering at a stalk's end). A button on the dash beside the column
-    does neither, and stays with the dash."""
+    whatever touches one and lies no deeper than it does (the caps and lettering at a stalk's end). A button
+    on the dash beside the column, or a switch's ring sunk in the dash behind a stalk, does neither and stays
+    with the dash. So does a ring round the column, which is the same left to right."""
     near, stalks = [], []
     for q in pieces:
         if q.unit is None and not any(a.name in WHEEL for a in q.path):
             along, out = st.radial(q.p)
-            if along.min() > -0.03 and along.max() < limit and out.max() < 1.15 * st.rim:
-                (stalks if out.min() < 0.6 * st.rim else near).append(q)
+            arm = out.min() < (0.6 if q.flatness < 0.85 else 0.56) * st.rim     # a flat panel of the dash can come close too
+            aside = q.lo[0] > st.hub[0] or q.hi[0] < st.hub[0]      # one stalk can end a little outside the rim
+            if along.min() > -0.05 and along.max() < limit and out.max() < (1.25 if arm and aside else 1.15) * st.rim \
+                    and (q.text or _own_line(q, st, 0.004) is None):
+                q.deep = along.max()
+                (stalks if arm else near).append(q)
     grew = bool(stalks)
     while grew:
         grew = False
         for q in list(near):
-            if any(gap(q.lo, q.hi, s.lo, s.hi) < 0.005 for s in stalks):
+            if any(gap(q.lo, q.hi, s.lo, s.hi) < 0.005 and q.deep < s.deep + 0.005 for s in stalks):
                 near.remove(q)
                 stalks.append(q)
                 grew = True
@@ -573,22 +621,61 @@ def column_unit(pieces, st, limit):
 
 
 def footwell(pieces, st, every):
-    """(pedals, footrest): small pieces by the driver's feet with no twin in the passenger's footwell."""
+    """(pedals, footrest): pieces by the driver's feet with no twin in the passenger's footwell.
+
+    What is small and near the column's line is a pedal, and so is what joins it: the arm it hangs from,
+    the throttle's housing. Further out by the door stands the footrest. A plate a foot can rest on is tall
+    and wide; the bonnet lever and the switches in the same place are neither, and stay with the trim."""
     tree = cKDTree(every)
-    lo = np.array([st.hub[0] - REACH - 0.10, -np.inf, st.feet[:, 2].min() - 0.25])
-    hi = np.array([st.hub[0] + 0.40, st.feet[:, 1].max() + 0.20, st.feet[:, 2].max() + 0.15])
-    pedals, rest = [], []
-    for q in pieces:
-        if q.unit is not None or q.size > 0.45 or np.any(q.lo < lo) or np.any(q.hi > hi):
-            continue
-        if np.median(tree.query(q.p * [-1, 1, 1])[0]) < ASYM:
-            continue
+    lo = np.array([st.hub[0] - REACH - 0.15, -np.inf, st.feet[:, 2].min() - 0.25])
+    hi = np.array([st.hub[0] + 0.40, st.feet[:, 1].max() + 0.35, st.feet[:, 2].max() + 0.30])
+
+    def alone(q):
+        return np.median(tree.query(q.p * [-1, 1, 1])[0]) >= ASYM
+    near = [q for q in pieces if q.unit is None and q.size <= 0.45 and np.all(q.lo >= lo) and np.all(q.hi <= hi)]
+    pedals, plates, others = [], [], []
+    for q in near:
         off = q.mid[0] - st.hub[0]
-        if off > REACH or (off > 0 and q.size > 0.30):      # out by the door, or on the door's side and too long to press
-            rest.append(q)
+        if np.any(q.hi[1:] > hi[1:] - [0.15, 0.10]) or q.lo[0] < lo[0] + 0.05 or not alone(q):
+            others.append(q)
+        elif off > REACH or (off > 0 and q.size > 0.30):    # out by the door, or on the door's side and too long to press
+            (plates if q.hi[0] - q.lo[0] >= STAND[0] and q.hi[1] - q.lo[1] >= STAND[1] else others).append(q)
         elif abs(off) <= REACH and q.size <= 0.30:
             pedals.append(q)
-    return pedals, rest
+        else:
+            others.append(q)
+    # a lone scrap on the floor (a badge on the mat) is no pedal
+    pedals = [q for q in pedals if q.hi[1] - q.lo[1] > 0.02 or q.size > LABEL or any(gap(q.lo, q.hi, o.lo, o.hi) < 0.05 for o in pedals if o is not q)]
+    grew = bool(pedals)
+    while grew:
+        grew = False
+        plo, phi = bounds(pedals)
+        for q in [q for q in others if q.mid[0] < st.hub[0] + REACH and q.size <= 0.40 and q.hi[0] - q.lo[0] <= 0.20]:
+            within = np.all(q.lo >= plo - 0.005) and np.all(q.hi <= phi + 0.005)
+            if (within or alone(q)) and any(gap(q.lo, q.hi, o.lo, o.hi) < 0.005 for o in pedals):
+                pedals.append(q)
+                others.remove(q)
+                grew = True
+    if plates:                                              # the ribs and screws on it go with it
+        flo, fhi = bounds(plates)
+        plates += [q for q in others if np.all(q.lo >= flo - 0.005) and np.all(q.hi <= fhi + 0.005)]
+    return pedals, plates
+
+
+def keep_footrest(pedals, rest):
+    """(centre for the pedals, centre for the footrest) when the footrest can stay, else None.
+
+    With a clutch, the clutch ends up where the footrest would have to go. Without one there is an empty
+    space the width of a pedal between brake and footrest: then the footrest takes the place mirrored for
+    the throttle, beside the tunnel, and the pedals move over just enough to stand clear of it."""
+    lo, hi = bounds(pedals)
+    flo, fhi = bounds(rest)
+    p = np.concatenate([q.p for q in pedals])
+    brake = float(p[p[:, 1] < fhi[1], 0].max())             # as high as the footrest goes; the arms above may cross it
+    if flo[0] - brake < SPARE:
+        return None
+    centre = float(lo[0] + fhi[0]) / 2
+    return max(float(lo[0] + hi[0]) / 2, centre + (brake - flo[0] + CLEAR) / 2), centre
 
 
 def _pair(a, b):
@@ -682,6 +769,37 @@ def _same_panel(u, v):
         and any(_beside(q, u) for q in v['pieces'])
 
 
+def _joined(a, b):
+    """Whether two lettered pieces are parts of one word or badge: cut from one texture, in one plane, and as
+    good as touching. Labels on two buttons have the buttons' edges between them."""
+    return a.tex == b.tex and a.normal @ b.normal > 0.98 and gap(a.lo, a.hi, b.lo, b.hi) < 0.15 * min(a.size, b.size) \
+        and abs((a.mid - b.mid) @ a.normal) < 0.002
+
+
+def word_units(pieces):
+    """Words and badges built of several pieces, as units with a centre line. Turned round piece by piece, the
+    letters would change places. A unit is turned along the way it runs: a word on a sill runs front to back.
+    Only words that stand alone count; one among the labels of a panel keeps its place on the panel."""
+    labels = [q for q in pieces if q.unit is None and q.text and q.size <= PANEL]
+    left, units = labels[:], []
+    while left:
+        word = [left.pop()]
+        for q in word:                                      # grows as it goes
+            new = [o for o in left if _joined(q, o)]
+            word += new
+            left = [o for o in left if not any(o is x for x in new)]
+        lo, hi = bounds(word)
+        p = np.concatenate([q.p for q in word]) - (lo + hi) / 2
+        runs = np.linalg.svd(p, full_matrices=False)[2]
+        long, wide = np.ptp(p @ runs[0]), np.ptp(p @ runs[1])
+        alone = not any(gap(lo, hi, o.lo, o.hi) < 0.04 for o in labels if not any(o is x for x in word))
+        several = max(q.size for q in word) < 0.6 * long      # not one long piece with something beside it, or its copy
+        if several and alone and long >= WORD * wide and abs(runs[0][1]) < 0.1:
+            yaw = float((np.degrees(np.arctan2(runs[0][2], runs[0][0])) + 90) % 180 - 90)
+            units.append(dict(pieces=word, yaw=yaw if abs(yaw) >= 1 else 0.0, mid=(lo + hi) / 2, weight=float(long)))
+    return units
+
+
 def label_units(pieces):
     """Lettered pieces that mirror each other about a line of their own, as units with a centre line."""
     labels = sorted((q for q in pieces if q.unit is None and q.text and q.size <= LABEL), key=lambda q: -q.mid[1])
@@ -714,6 +832,11 @@ def label_units(pieces):
         if id(q) not in taken and (home := [u for u in units if _within(q, u)]):
             min(home, key=lambda u: np.prod(np.ptp(bounds(u['pieces']), 0) + 0.001))['pieces'].append(q)
             taken.add(id(q))
+    def strays(u):
+        lo, hi = bounds(u['pieces'])
+        return [q for q in labels if id(q) not in taken and not lo[0] <= q.mid[0] <= hi[0] and _beside(q, u)
+                and any(abs(q.mid[1] - o.mid[1]) <= ROW and q.normal @ o.normal > 0.9 for o in u['pieces'])]
+    units = [u for u in units if len(strays(u)) < 2]        # some of a longer row: they agree by chance
     for u in units:
         u['yaw'] = u['yaw'] if abs(u['yaw']) >= 1 else 0.0
     return units
@@ -721,35 +844,51 @@ def label_units(pieces):
 
 # ---------------------------------------------------------------- the settings
 
-def cabin_extra(kn5, roots, skip, st, side, wipers, cabin):
+def cabin_extra(kn5, roots, skip, st, side, wipers, inside):
     """Meshes outside the cabin nodes that belong to the driver's place: those with a lopsided piece at the
     wheel, the instruments or the centre line in front of the driver (the inside mirror).
 
     Returns (whole, parts). A mesh that lies inside the cabin is taken whole. One that spans the car (a
     distant model with driver and wheel baked into its body) gives up only those pieces, as boxes, so the
-    outside of the car stays as it is."""
+    outside of the car stays as it is; when there are many, the whole cabin is baked in, and everything goes
+    that lies where the detailed model's cabin has something (`inside`, its points)."""
     flip = np.array([side, 1, 1])
     lo = np.array([-0.15, st.feet[:, 1].min() - 0.10, st.hub[2] - 0.75])
     hi = np.array([st.hub[0] + 0.30, st.hub[1] + 0.45, st.hub[2] + 0.60])
+    cabin = inside.min(0) - 0.03, inside.max(0) + 0.03
     whole, parts = [], {}
     for n, w, path in kn5.root.walk():
         names = [a.name for a in path]
         if n.cls != 2 or len(n.idx) < 3 or n.name in wipers or any(x in roots or x in skip or x.startswith(('WHEEL_', 'SUSP_')) for x in names):
             continue
         p, comp = world_pos(n, w) * flip, components(n)
-        mine, rest = [], []
+        mine, rest, places = [], [], []
         for c in range(comp.max() + 1):
             q = p[comp == c]
             mid = (q.min(0) + q.max(0)) / 2
             here = np.all(mid >= lo) and np.all(mid <= hi) and np.all(q.min(0) >= lo - 0.25) and np.all(q.max(0) <= hi + 0.25)
-            (mine if here and lopsided(q, p) else rest).append(Box(q))
+            if here and lopsided(q, p):
+                mine.append(Box(q))
+            else:
+                rest.append(Box(q))
+                places.append(q)
         if not mine:
             continue
         if np.all(p.min(0) >= cabin[0]) and np.all(p.max(0) <= cabin[1]):
             whole.append(n.name)
         else:
+            if len(mine) >= BAKED:                          # mirroring only the lopsided ones would pull the cabin apart
+                tree = cKDTree(inside)
+                held = [np.all(b.lo >= cabin[0]) and np.all(b.hi <= cabin[1]) and np.percentile(tree.query(q)[0], 75) < 0.03
+                        for b, q in zip(rest, places)]
+                mine, rest = mine + [b for b, x in zip(rest, held) if x], [b for b, x in zip(rest, held) if not x]
             parts[n.name] = cover(mine, rest)
     return list(dict.fromkeys(whole)), parts
+
+
+def in_front(bs, st):
+    """Whether boxes lie between the car's middle and the wheel, and not out at a door with its window."""
+    return all(abs(a[0] + b[0]) / 2 < st.hub[0] for a, b in bs)
 
 
 def wiper_setup(car, models):
@@ -785,13 +924,18 @@ def wiper_setup(car, models):
     return nodes, list(dict.fromkeys(meshes))
 
 
-def swap_pairs(car, kn5, roots):
-    """Animated mirror-image nodes inside the cabin (door cards under their hinges)."""
+def animated(car):
+    """Names of the nodes that the car's own animations move."""
     live = set()
     for f in sorted((car / 'animations').glob('*.ksanim')):
         a = F.read_ksanim(f)
         if not any(n.startswith('DRIVER:') for n, _ in a.tracks):
             live |= moving(a)
+    return live
+
+
+def swap_pairs(live, kn5, roots):
+    """Animated mirror-image nodes inside the cabin (door cards under their hinges)."""
     at = {n.name: w[3, :3] for n, w, path in kn5.root.walk()
           if n.cls == 1 and n.name in live and any(a.name in roots for a in path)}
     return [[a, b] for a in sorted(at) for b in sorted(at)
@@ -809,18 +953,22 @@ def derive(car_dir):
     side = 1 if eye > 0 else -1
     roots = [r for r in ROOTS if any(n.cls == 1 and n.name == r for n, _, _ in main.root.walk())]
     assert roots, f'{paths[0].name} has no COCKPIT_HR or COCKPIT_LR node'
+    # on some cars the steering wheel hangs beside the cabin's node, not under it
+    roots += [n.name for n, _, path in main.root.walk() if n.cls == 1 and n.name in WHEEL and not any(a.name in roots for a in path)]
     st = Station(main, car, side)
 
     wiper_nodes, wiper_meshes = wiper_setup(car, models)
-    swaps = swap_pairs(car, main, roots)
+    live = animated(car)
+    swaps = swap_pairs(live, main, roots)
     inside = np.concatenate([world_pos(n, w) * [side, 1, 1] for n, w, path in main.root.walk()
                              if n.cls == 2 and len(n.idx) and any(a.name in roots for a in path)])
-    cabin = inside.min(0) - 0.03, inside.max(0) + 0.03
-    extra, _ = cabin_extra(main, roots, set(wiper_nodes) | {x for pr in swaps for x in pr}, st, side, (), cabin)
+    extra, parts = cabin_extra(main, roots, set(wiper_nodes) | {x for pr in swaps for x in pr}, st, side, (), inside)
     lods, lod_parts = {}, {}
+    if parts := {n: bs for n, bs in parts.items() if in_front(bs, st)}:
+        lod_parts['main'] = parts                           # a screen's back or the mirror's foot, part of an outside mesh
     for p, k in models[1:]:
         key = model_key(paths[0], p)
-        whole, parts = cabin_extra(k, roots, set(wiper_nodes), st, side, wiper_meshes, cabin)
+        whole, parts = cabin_extra(k, roots, set(wiper_nodes), st, side, wiper_meshes, inside)
         if found := [x for x in whole if x not in extra]:
             lods[key] = found
         if parts:
@@ -839,20 +987,38 @@ def derive(car_dir):
     column = column_unit(pieces, st, limit)
     for q in column:
         q.unit = 'column'
+    stalks = cowl_line(pieces, column, st) if column else 0
     pedals, rest = footwell(pieces, st, every)
     for q in pedals:
         q.unit = 'pedals'
     for q in rest:
         q.unit = 'footrest'
-    labels = label_units(pieces)
-    for u in labels:
-        for q in u['pieces']:
-            q.unit = u
+    lettered = []
+    for name, find in (('word', word_units), ('labels', label_units)):
+        for i, u in enumerate(sorted(find(pieces), key=lambda u: -float(u['mid'][1])), 1):
+            u['name'] = f'{name}_{i}'
+            lettered.append(u)
+            for q in u['pieces']:
+                q.unit = u
 
     def boxes(mine, among=None):
         mine = {id(q) for q in mine}
         among = pieces if among is None else among
         return cover([q for q in among if id(q) in mine], [q for q in among if id(q) not in mine])
+
+    def placed(mine, names=()):
+        """A group's nodes and boxes. A node all of whose pieces go with the unit moves as a node, when it is one
+        of `names` or animated (a stalk, a pedal), so its pivot and its animations follow."""
+        ids, whole = {id(q) for q in mine}, set(names)
+        for n, _, path in main.root.walk():
+            if n.cls == 1 and n.name in live and any(a.name in roots for a in path):
+                held = [q for q in pieces if any(a is n for a in q.path)]
+                if held and all(id(q) in ids for q in held):
+                    whole.add(n.name)
+        loose = [q for q in mine if not any(a.name in whole for a in q.path)]
+        nodes = [n.name for n, _, path in main.root.walk() if n.cls == 1 and n.name in whole and not any(a.name in whole for a in path)]
+        nodes = [*names, *(x for x in nodes if x not in names)]
+        return dict(**(dict(nodes=list(dict.fromkeys(nodes))) if nodes else {}), **(dict(boxes=boxes(loose)) if loose else {}))
 
     def turned(g):                                      # back from the driver-on-+X frame
         if side < 0:
@@ -869,9 +1035,11 @@ def derive(car_dir):
     groups = []
     wheel = dict(name='wheel_column', center=round(float(st.hub[0]), 4),
                  nodes=[x for x in WHEEL if any(n.cls == 1 and n.name == x for n, _, _ in main.root.walk())])
-    if column:
-        wheel['boxes'] = boxes(column)
+    if column and stalks == st.hub[0]:
+        wheel.update(placed(column, wheel['nodes']))
     groups.append(wheel)
+    if column and stalks != st.hub[0]:
+        groups.append(dict(name='stalks', center=round(stalks, 4), **placed(column)))
     seen = {}
     for u in instruments:
         seen[u['name']] = seen.get(u['name'], 0) + 1
@@ -895,14 +1063,15 @@ def derive(car_dir):
     seat = st.hips
     if pedals:
         lo, hi = bounds(pedals)
-        centre = float(lo[0] + hi[0]) / 2
-        groups.append(dict(name='pedals', center=round(centre, 4), boxes=boxes(pedals)))
+        kept = keep_footrest(pedals, rest) if rest else None
+        centre = kept[0] if kept else float(lo[0] + hi[0]) / 2
+        groups.append(dict(name='pedals', center=round(centre, 4), **placed(pedals)))
         seat = (st.hips + centre) / 2                   # the legs cross with the pedals, the body is mirrored:
     if rest:                                            # halfway keeps feet near pedals and hips near body
-        groups.append(dict(name='footrest', action='remove', boxes=boxes(rest)))
-    labels.sort(key=lambda u: -float(u['mid'][1]))
-    for i, u in enumerate(labels, 1):
-        g = dict(name=f'labels_{i}', center=round(float(u['mid'][0]), 4))
+        place = dict(center=round(kept[1], 4)) if pedals and kept else dict(action='remove')
+        groups.append(dict(name='footrest', **place, boxes=boxes(rest)))
+    for u in lettered:
+        g = dict(name=u['name'], center=round(float(u['mid'][0]), 4))
         if u['yaw']:
             g.update(yaw=round(u['yaw'], 2), z=round(float(u['mid'][2]), 4))
         g.update(reseat=True, text_only=True, boxes=boxes(u['pieces'], [q for q in pieces if q.text]))

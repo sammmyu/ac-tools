@@ -23,7 +23,7 @@ def views(eye, hub, wiper, cfg):
     v = {
         'driver_eye': ((ex, ey, ez), (ex, ey - .17, ez + .9), 75, {}),
         'wide': ((0, ey + .04, ez - .25), (0, ey - .26, ez + .9), 80, {'inside': True}),
-        'cluster': ((hx, hy + .03, hz + .02), (hx, hy - .02, hz + .3), 45, {'inside': True, 'nowheel': True}),
+        'cluster': ((ex, ey, ez), (hx, hy + .05, hz + .24), 25, {'inside': True, 'nowheel': True}),   # from the eye: nothing but the wheel is in the way
         'wheel': ((hx, hy + .1, hz - .45), (hx, hy - .03, hz + .1), 50, {'inside': True}),
         'centre_stack': ((0, hy - .02, hz - .25), (0, hy - .22, hz + .2), 55, {'inside': True}),
         'console': ((0, ey - .05, ez + .1), (0, hy - .45, ez + .3), 65, {'inside': True}),
