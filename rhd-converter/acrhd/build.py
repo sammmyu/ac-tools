@@ -13,14 +13,34 @@ MARKER = '.acrhd_generated'
 SKIP = {'data.acd', 'data_backup_cm.acd'}
 
 
+def flipped(v):
+    """A number as it is written, with the other sign."""
+    return v if float(v) == 0 else v[1:] if v[0] == '-' else '-' + v.lstrip('+')
+
+
 def negate_x(text, keys):
     """Flip the sign of the first component of 'KEY=x,y,z' lines, leaving all other bytes alone."""
-    def flip(m):
-        v = m[2]
-        return m[1] + (v if float(v) == 0 else v[1:] if v[0] == '-' else '-' + v.lstrip('+'))
-    out, n = re.subn(rf'(?m)^((?:{"|".join(keys)})[ \t]*=[ \t]*)([-+]?[\d.]+)(?=[ \t]*,)', flip, text)
+    out, n = re.subn(rf'(?m)^((?:{"|".join(keys)})[ \t]*=[ \t]*)([-+]?[\d.]+)(?=[ \t]*,)', lambda m: m[1] + flipped(m[2]), text)
     assert n, f'none of {keys} found'
     return out
+
+
+PATCH_WIPER_KEYS = r'GROUP_\d+_(?:PIVOT|END|RUBBER_FROM|RUBBER_TO|AXIS(?:_OFFSET_\d+)?|ANGLE_(?:FROM|TO))'
+
+
+def mirror_patch_wipers(text):
+    """Custom Shaders Patch can sweep the wipers itself, from pivots, blade ends, an axis and a sweep angle the car
+    gives under [ANIMATED_WIPER_...] in extension/ext_config.ini; a car that does so usually has no wiper animation
+    of its own. These are reflected with the wipers: points and axes change side, and the sweep turns the other way
+    (a turn seen in a mirror is the same turn about the mirrored axis, backwards). Returns (text, sections changed)."""
+    done = 0
+
+    def section(m):
+        nonlocal done
+        body, n = re.subn(rf'(?m)^([ \t]*{PATCH_WIPER_KEYS}[ \t]*=[ \t]*)([-+]?[\d.]+)', lambda v: v[1] + flipped(v[2]), m[0])
+        done += bool(n)
+        return body
+    return re.sub(r'(?ms)^[ \t]*\[[ \t]*ANIMATED_WIPER[^\]\r\n]*\].*?(?=^[ \t]*\[|\Z)', section, text), done
 
 
 def edit(path, *fns):
@@ -188,6 +208,14 @@ def build(cfg, build_root):
             a = retarget_anim(a, moved)
         if names & (wiper_nodes | set(moved)):
             p.write_bytes(F.ksanim_bytes(a))
+
+    # wipers that Custom Shaders Patch sweeps from numbers in the car's own config
+    patch = dst / 'extension/ext_config.ini'
+    if cfg['mirror_wipers'] and patch.is_file():
+        t, n = mirror_patch_wipers(patch.read_bytes().decode('latin-1'))
+        if n:
+            patch.write_bytes(t.encode('latin-1'))
+        report['patch_wipers'] = n
 
     # data
     sfx = cfg.get('name_suffix', ' ' + hand)
