@@ -1,0 +1,18 @@
+{
+  "platform": "bmw-e46-m3",
+  "name": "BMW M3 E46 (S54)",
+  "cars": ["mby_bmw_e46_m3", "mby_bmw_e46_m3_*"],
+  "sources": {
+    "car-data": {"title": "The Maid Cafe mod's own tyres.ini, which names the tyre and notes its sizes", "url": ""}
+  },
+  "compounds": {
+    "about": "Which class of real tyre each compound the car ships with stands for. The mod's one compound is a named tyre, so it is its own class.",
+    "Kumho Ecsta": "v730",
+    "source": "car-data", "confidence": "high"
+  },
+  "tyre_sizes": {
+    "about": "The real size of each compound. The car's data gives the width of the tread, 15 mm less than the tyre's.",
+    "Kumho Ecsta": {"front": "225/45R18", "rear": "255/40R18"},
+    "source": "car-data", "confidence": "high"
+  }
+}

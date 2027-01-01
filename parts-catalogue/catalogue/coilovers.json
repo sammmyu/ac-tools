@@ -11,11 +11,16 @@
     "kw-comp-3way": {"title": "KW Competition 3-way adjustment manual, 2012", "url": "https://docs.kwsuspension.de/ea68577901.pdf"},
     "st-xta": {"title": "KW blog on the ST XTA for the M3 (rebound adjustment only)", "url": "https://blog-de.kwautomotive.net/genial-das-st-xta-auch-fur-den-bmw-m3-lieferbar/"},
     "mcs-plots": {"title": "MCS force against speed plots, one curve per click", "url": "https://motioncontrolsuspension.com/products/2-way-remote"},
+    "vorshlag-e46": {"title": "BimmerWorld, Vorshlag front camber/caster plates for the E46 M3", "url": "https://www.bimmerworld.com/Vorshlag-Front-Camber-Caster-Plates-E46-M3.html"},
     "estimate": {"title": "This tool's own estimate, from the kits researched for the E92 M3", "url": ""}
   },
   "click_span": {
     "about": "How far an adjuster moves the damping it sets, as a share of the baseline, from full soft to full hard. Published plots show clicks move low-speed damping about fourfold and high-speed damping far less; the game takes equal steps, so the span is kept narrower than the real one.",
     "slow": [0.5, 1.5], "fast": [0.7, 1.3], "source": "mcs-plots", "confidence": "estimate"
+  },
+  "camber_mounts": {
+    "about": "How far the top mounts of a kit that has them let the front camber go. One maker's approximate figure for the E46 M3, which moves with ride height and spring diameter, used on any car with front struts.",
+    "front": {"most_negative_deg": -3.5, "source": "vorshlag-e46", "confidence": "medium"}
   },
   "parts": [
     {

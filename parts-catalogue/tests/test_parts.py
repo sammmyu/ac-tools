@@ -3,8 +3,8 @@ import math
 
 import pytest
 
-from acparts import catalogue
-from acparts.car import Car, bars, brakes, compounds, facts, ini, num, pit_entry, text
+from acparts import catalogue, sizes
+from acparts.car import Car, bars, brakes, compounds, facts, grip, ini, num, pit_entry, table, text
 from acparts.parts import Build, apply, brake_reach, card, default_clicks
 
 from conftest import BRAKES, CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
@@ -133,6 +133,104 @@ def test_a_tyre_not_made_in_the_cars_size_is_fitted_with_a_note():
     _, report = fit(files, tyres=['yokohama-advan-a052'])
     assert report['parts']['tyres'][0]['sizes'] == dict(front=None, rear='265/40R18')
     assert 'not listed in this car\'s tyre size on front' in report['notes'][0]
+
+
+E46 = 'mby_bmw_e46_m3'
+
+
+def patch_tyres(dy='dy.lut'):
+    """A car built for the patch: one named tyre, its grip in tables of grip against load, and a second heat model."""
+    t = TYRES_HEAD.replace('INDEX=1', 'INDEX=0') + STREET.replace('NAME=Street', 'NAME=Kumho Ecsta')
+    t = t.replace('DX_REF=1.25', f'DX_REF=1.25\nDX_CURVE=dx.lut\nDY_CURVE={dy}')
+    t += '[THERMAL2_FRONT]\nCARCASS_ROLLING_K=0.25\n\n[THERMAL2_REAR]\nCARCASS_ROLLING_K=0.26'
+    return data(tyres=t, **{'dy.lut': '0\t|\t1.5160\n3000\t|\t1.3288\n', 'dx.lut': '0|1.6\n3000|1.5\n'})
+
+
+def test_a_tyre_that_reads_its_grip_from_tables_gets_its_own_scaled_ones():
+    files = patch_tyres()
+    out, report = fit(files, name=E46, tyres=['yokohama-advan-a052'])
+    new, done = ini(text(out, 'tyres.ini')), report['parts']['tyres'][0]
+    assert done['made_from'] == 'Kumho Ecsta' and done['grip_factor'] == pytest.approx(1 / 0.99)
+    for axle, sec in (('front', 'FRONT_1'), ('rear', 'REAR_1')):
+        assert new[sec]['DY_CURVE'] == f'a52_dy_{axle}.lut' and new[sec]['DX_CURVE'] == f'a52_dx_{axle}.lut'
+        assert table(text(out, f'a52_dy_{axle}.lut')) == [(0, pytest.approx(1.5160 / 0.99, abs=1e-5)), (3000, pytest.approx(1.3288 / 0.99, abs=1e-5))]
+    assert new['FRONT']['DY_CURVE'] == 'dy.lut' and out['dy.lut'] == files['dy.lut'], 'the tyre the car came with is untouched'
+    assert new['THERMAL2_FRONT_1']['CARCASS_ROLLING_K'] == '0.25' and new['THERMAL2_REAR_1']['CARCASS_ROLLING_K'] == '0.26'
+    assert done['sizes'] == dict(front=None, rear='255/40R18'), 'from the real sizes, not the tread widths in the data'
+
+
+def test_a_grip_table_written_in_the_ini_itself_is_scaled_there():
+    out, _ = fit(patch_tyres('(0=2.0|3000=1.5)'), name=E46, tyres=['yokohama-advan-neova-ad09'])
+    assert ini(text(out, 'tyres.ini'))['FRONT_1']['DY_CURVE'] == '(0=1.9798|3000=1.48485)'
+    assert 'ad9_dy_front.lut' not in out
+
+
+# ---------------------------------------------------------------- tyre sizes
+
+@pytest.mark.parametrize('typed, text, diameter', [
+    ('265/35R18', '265/35R18', 642.7), (' 265/35 zr 18 ', '265/35R18', 642.7), ('265 35 18', '265/35R18', 642.7),
+    ('265-35-18', '265/35R18', 642.7), ('265/645R18', '265/645R18', 645)])
+def test_a_size_is_read_however_it_is_typed(typed, text, diameter):
+    s = sizes.parse(typed)
+    assert (s.text, s.width, s.rim) == (text, 265, 18) and s.diameter == pytest.approx(diameter)
+
+
+@pytest.mark.parametrize('typed', ['wide', '265', '265/35', '26/35R18', '265/35R99', '265/99R24', '265/300R18', '265/35R18 x'])
+def test_what_is_not_a_size_is_refused_with_how_to_write_one(files, typed):
+    with pytest.raises(AssertionError, match='265/35R18'):
+        fit(files, tyre_size=dict(front=typed))
+
+
+def test_a_wider_tyre_grips_as_the_narrower_one_did_at_a_smaller_load(files):
+    out, report = fit(files, tyres=['yokohama-advan-neova-ad09'], tyre_size=dict(front='295/30R19'))
+    plain, _ = fit(files, tyres=['yokohama-advan-neova-ad09'])
+    new, was = (ini(text(f, 'tyres.ini')) for f in (out, plain))
+    carries = (295 / 245) ** sizes.WIDTH_LOAD
+    for way in 'YX':
+        for load in (2000, 4000, 7000):
+            assert grip(out, new['FRONT_2'], load, way) == pytest.approx(grip(plain, was['FRONT_2'], load / carries, way), rel=1e-4)
+    assert num(new['FRONT_2']['WIDTH']) == 0.295 and num(new['FRONT_2']['RADIUS']) == pytest.approx((19 * 25.4 + 2 * 295 * .3) / 2000, abs=1e-5)
+    assert new['FRONT_2']['RIM_RADIUS'] == '0.254', 'the same 19 inch rim'
+    assert new['REAR_2'] == was['REAR_2'] and new['FRONT_1'] == was['FRONT_1'], 'the other end and the car\'s own tyres are untouched'
+    x = report['parts']['tyres'][0]['resized']
+    assert list(x) == ['front'] and (x['front']['was'], x['front']['size']) == ('245/35R19', '295/30R19')
+    assert 0.01 < x['front']['grip_gain'] < 0.04, 'a fifth more width is worth a few percent, not a fifth'
+
+
+def test_a_narrower_tyre_loses_grip_and_the_same_size_changes_nothing(files):
+    narrow, report = fit(files, tyre_size=dict(front='205/40R19'))
+    assert report['parts']['tyres'][0]['resized']['front']['grip_gain'] < 0
+    same, report = fit(files, tyre_size=dict(front='245/35R19'))
+    assert report['parts']['tyres'][0]['resized']['front']['grip_gain'] == pytest.approx(0, abs=1e-4)
+    assert not any('rolling radius' in n for n in report['notes'])
+
+
+def test_a_size_on_its_own_resizes_the_tyre_the_car_starts_on(files):
+    b = Build(tyre_size=dict(front='265/35R19', rear='295/30R19'))
+    assert not b.empty and Build(tyre_size=dict(front='', rear=None)).empty
+    out, report = apply(files, b, CAT, E92)
+    t = text(out, 'tyres.ini')
+    assert [c['name'] for c in compounds(t)] == ['Street', 'Semislicks', 'Semislicks resized'] and facts(out)['default_compound'] == 2
+    assert report['parts']['tyres'][0]['grip_factor'] == 1 and not any('not listed' in n for n in report['notes'])
+    assert any('lower at the' in n or 'higher at the' in n for n in report['notes'])
+    with pytest.raises(AssertionError, match='front and rear'):
+        Build.from_dict(dict(tyre_size=dict(left='265/35R19')))
+
+
+def test_a_size_the_tyre_is_not_made_in_is_fitted_with_a_note(files):
+    _, report = fit(files, tyres=['yokohama-advan-a052'], tyre_size=dict(front='265/35R18', rear='345/30R19'))
+    assert report['parts']['tyres'][0]['sizes'] == dict(front='265/35R18', rear=None)
+    assert any('not listed in 345/30R19 (rear)' in n for n in report['notes'])
+
+
+def test_a_grip_table_is_stretched_over_load_from_the_real_size_not_the_tread_width():
+    files = patch_tyres()
+    out, report = fit(files, name=E46, tyres=['yokohama-advan-a052'], tyre_size=dict(front='265/35R18', rear='295/30R18'))
+    carries = (265 / 225) ** sizes.WIDTH_LOAD
+    assert table(text(out, 'a52_dy_front.lut'))[1] == (pytest.approx(3000 * carries, abs=1e-3), pytest.approx(1.3288 / 0.99, abs=1e-5))
+    front = ini(text(out, 'tyres.ini'))['FRONT_1']
+    assert num(front['WIDTH']) == pytest.approx(0.245 + 0.040), 'the car\'s own way of giving width is kept'
+    assert report['parts']['tyres'][0]['resized']['front']['was'] == '225/45R18'
 
 
 # ---------------------------------------------------------------- coilovers
@@ -270,6 +368,56 @@ def test_fitting_a_softer_kit_than_the_car_has_is_said():
     stiff['suspensions.ini'] = stiff['suspensions.ini'].replace(b'SPRING_RATE=60000', b'SPRING_RATE=160000').replace(b'SPRING_RATE=45000', b'SPRING_RATE=120000')
     _, report = fit(stiff, name=OTHER, coilovers=dict(part='street'))
     assert any('already stiffer' in n for n in report['notes'])
+
+
+def progressive(fixed, rate=110000):
+    """The made-up car with a soft rear spring that stiffens as it is squeezed."""
+    files = data()
+    t = files['suspensions.ini'].replace(b'SPRING_RATE=45000\r\nPROGRESSIVE_SPRING_RATE=0', b'SPRING_RATE=27000\r\nPROGRESSIVE_SPRING_RATE=%d' % rate)
+    assert t != files['suspensions.ini']
+    files['suspensions.ini'] = t + (b'\r\n[_EXTENSION]\r\nFIX_PROGRESSIVE_RATE=1\r\n' if fixed else b'')
+    return files
+
+
+@pytest.mark.parametrize('fixed, share', [(True, 0.5), (False, 1.0)])
+def test_a_progressive_spring_is_read_at_the_height_the_car_sits_at(fixed, share):
+    rear = Car.read(progressive(fixed)).rear
+    x, load = rear.sag, rear.sprung * 9.81
+    assert 27000 * x + share * 110000 * x ** 2 == pytest.approx(load), 'the spring holds the car up'
+    assert rear.rate == pytest.approx(27000 + 2 * share * 110000 * x) and x < load / 27000
+    plain = Car.read(data()).rear
+    assert plain.rate == 45000 and plain.sag == pytest.approx(plain.sprung * 9.81 / 45000), 'a linear spring is as it was'
+
+
+def test_a_linear_kit_on_a_progressive_car_keeps_its_height_balance_and_damping():
+    files = progressive(True)
+    out, _ = fit(files, name=OTHER, coilovers=dict(part='track'))
+    was, car = Car.read(files), Car.read(out)
+    assert ini(text(out, 'suspensions.ini'))['REAR']['PROGRESSIVE_SPRING_RATE'] == '0' and car.rear.rate == car.rear.spring
+    assert (car.front.frequency + car.rear.frequency) / 2 == pytest.approx(2.7, rel=5e-3)
+    assert car.front.rate / car.rear.rate == pytest.approx(was.front.rate / was.rear.rate, rel=5e-3)
+    assert car.rear.height == pytest.approx(was.rear.height, abs=1e-4)
+    assert ratio(car.rear, 'DAMP_REBOUND') == pytest.approx(ratio(was.rear, 'DAMP_REBOUND'), rel=5e-3)
+
+
+CAMBER = ''.join(f'\n[CAMBER_{w}]\nSHOW_CLICKS=0\nTAB=ALIGNMENT\nNAME=CAMBER_{w}\nMIN={{0}}\nMAX={{1}}\nSTEP=1\n' for w in ('LF', 'RF', 'LR', 'RR'))
+
+
+@pytest.mark.parametrize('part, had, now', [('track', (-0.4, -0.4), (-3.5, -0.4)), ('clubsport', (-2.1, 0), (-3.5, 0)),
+                                            ('street', (-0.4, -0.4), (-0.4, -0.4)), ('track', (-5, -1), (-5, -1))])
+def test_top_mounts_open_the_front_camber_and_never_close_it(part, had, now):
+    files = data(setup=SETUP + CAMBER.format(*had))
+    out, report = fit(files, coilovers=dict(part=part))
+    setup = text(out, 'setup.ini')
+    assert pit_entry(setup, 'CAMBER_LF') == pit_entry(setup, 'CAMBER_RF') == (*now, 1)
+    assert pit_entry(setup, 'CAMBER_LR') == pit_entry(setup, 'CAMBER_RR') == (*had, 1), 'the rear is the car\'s own'
+    assert report['parts']['coilovers']['front_camber_deg'] == (now if now != had else None)
+
+
+def test_a_front_end_without_struts_keeps_its_camber_range():
+    files = data(setup=SETUP + CAMBER.format(-1, 0))
+    files['suspensions.ini'] = files['suspensions.ini'].replace(b'TYPE=STRUT', b'TYPE=DWB')
+    assert pit_entry(text(fit(files, coilovers=dict(part='track'))[0], 'setup.ini'), 'CAMBER_LF') == (-1, 0, 1)
 
 
 # ---------------------------------------------------------------- anti-roll bars

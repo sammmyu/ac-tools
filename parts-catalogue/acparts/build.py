@@ -169,7 +169,10 @@ def summary(report):
                 _row(f'{axle} ride frequency', x['frequency'], y['frequency'], 'Hz', 2),
                 _row(f'{axle} ride height', x['height_mm'], y['height_mm'], 'mm against design'),
                 _row(f'{axle} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm'),
-                _row(f'{axle} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1)]
+                _row(f'{axle} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1),
+                _row(f'{axle} tyre radius', a['tyre'][axle]['radius_mm'], b['tyre'][axle]['radius_mm'], 'mm', 1)]
+        if a['tyre'][axle]['grip'] and b['tyre'][axle]['grip']:
+            out.append(_row(f'{axle} tyre grip at rest', a['tyre'][axle]['grip'], b['tyre'][axle]['grip'], 'sideways', 3))
     out.append(_row('roll stiffness at the front', 100 * a['roll_front_share'], 100 * b['roll_front_share'], '%'))
     out += [_row(f'{axle} brake torque', a['brakes'][axle], b['brakes'][axle], 'Nm at each wheel') for axle in ('front', 'rear')]
     out.append(_row('braking at the front', 100 * a['brakes']['share'], 100 * b['brakes']['share'], '%', 1))
@@ -185,7 +188,11 @@ def describe(report):
         out.append(f'weight: {w["name"]}, {w["percent"]:+g}% ({w["change_kg"]:+.0f} kg)')
     for t in p.get('tyres', ()):
         made = ' / '.join(s or 'size not listed' for s in t['sizes'].values())
-        out.append(f'tyre: {t["name"]}, the car\'s {t["made_from"]} compound with {100 * (t["grip_factor"] - 1):+.1f}% grip ({made})')
+        made = '' if t['id'] is None else f' ({made})'
+        out.append(f'tyre: {t["name"]}, the car\'s {t["made_from"]} compound with {100 * (t["grip_factor"] - 1):+.1f}% grip{made}')
+        for axle, x in t['resized'].items():
+            gain = '' if x['grip_gain'] is None else f', {100 * x["grip_gain"]:+.1f}% grip from the width (estimate)'
+            out.append(f'  {axle}: {x["was"]} to {x["size"]}{gain}, rolling radius {x["radius_mm"]:+.1f} mm')
     if 'coilovers' in p:
         c, basis = p['coilovers'], p['coilovers']['basis']
         if basis['kind'] == 'real kit':
@@ -196,6 +203,8 @@ def describe(report):
         out.append(f'coilovers: {c["name"]}, {how}')
         clicks = ', '.join(f'{k} {v}' for k, v in c['clicks'].items())
         out.append(f'  pit menu: ride height and {clicks} (clicks from full soft)')
+        if c.get('front_camber_deg'):
+            out.append('  pit menu: front camber now goes from {:g} to {:g} degrees; the car starts where it did'.format(*c['front_camber_deg']))
     if 'anti_roll_bars' in p:
         out.append(f'anti-roll bars: {p["anti_roll_bars"]["name"]}')
         for axle, x in p['anti_roll_bars']['axles'].items():

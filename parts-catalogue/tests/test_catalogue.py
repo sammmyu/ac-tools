@@ -44,6 +44,7 @@ def test_a_number_without_a_listed_source_or_a_known_confidence_is_refused():
 
 
 @pytest.mark.parametrize('folder, platform', [('bmw_m3_e92', 'bmw-e9x-m3'), ('bmw_m3_e92_s1', 'bmw-e9x-m3'), ('BMW_M3_E92_S1_rhd', 'bmw-e9x-m3'),
+                                              ('mby_bmw_e46_m3', 'bmw-e46-m3'), ('mby_bmw_e46_m3_tuned', 'bmw-e46-m3'),
                                               ('bmw_m3_gt2', None), ('ks_porsche_cayman_gt4_std', None)])
 def test_a_car_folder_finds_its_platform_by_name(folder, platform):
     p = catalogue.load().profile(folder)

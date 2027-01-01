@@ -16,6 +16,8 @@
   "classes": {
     "about": "Peak dry grip of a class of tyre against a track-day semi-slick, worked out from lap-time gaps: a 1% gap in lap time is taken as a 2% gap in grip.",
     "max_performance": {"name": "Max-performance street tyre (Pilot Sport 4S class)", "grip": 0.955, "source": "tirerack-2024", "confidence": "medium"},
+    "v730": {"name": "Kumho Ecsta V730", "grip": 0.99, "source": "tirerack-2024", "confidence": "low",
+             "note": "BMW M2 lap: V730 1:40.37 against A052 1:39.92, which is 0.45% slower. The V730 time was read from a search excerpt of the page, not the page itself."},
     "cup2": {"name": "Track-day semi-slick (Cup 2 / Trofeo R class)", "grip": 1.0, "source": "autobild-2026", "confidence": "medium"}
   },
   "parts": [

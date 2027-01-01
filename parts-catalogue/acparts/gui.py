@@ -14,10 +14,11 @@ from acrhd.paths import ac_root
 
 from . import build as B
 from . import catalogue
-from .car import Car, bars, brakes, compounds, ini, text
+from . import sizes
+from .car import AXLES, Car, bars, brakes, compounds, ini, num, text
 from .catalogue import CATEGORIES
 from .parts import (HEIGHT_RANGE, Build, apply, bar_holes, brake_reach, default_clicks, kit_torque, pad_bite, reference, size_made,
-                    wheel_rates)
+                    wheel_rates, tyre_size)
 
 LOAD, SAVE = 'Load build…', 'Save build…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
@@ -191,6 +192,9 @@ class Window(QtWidgets.QMainWindow):
             self.say(f'{car.name} carries parts fitted here earlier: the shop shows that build')
         self.car_label.setText(str(car))
         self.platform.setText(f'The catalogue knows this car as the {esc(self.profile["name"])}: coilovers use a real kit\'s springs.'
+                              if 'motion_ratio' in (self.profile or {}) else
+                              f'The catalogue knows this car as the {esc(self.profile["name"])}, but has no real coilover springs for it: '
+                              'they are derived from its own corner weights.'
                               if self.profile else 'The catalogue has no fitment for this car: coilovers are derived from '
                               'the car\'s own corner weights, and tyres from what its compounds are called.')
         self.whole.setEnabled(True)
@@ -227,7 +231,9 @@ class Window(QtWidgets.QMainWindow):
         if category in ('brake_pads', 'brake_kit'):
             return self.cat.part(category, getattr(b, category))['name'] if getattr(b, category) else 'As the car came'
         if category == 'tyres':
-            return ', '.join(self.cat.part('tyres', t)['name'] for t in b.tyres) or 'As the car came'
+            size = ' / '.join((b.tyre_size or {}).get(a) or 'own size' for a in ('front', 'rear')) if any((b.tyre_size or {}).values()) else ''
+            names = ', '.join(self.cat.part('tyres', t)['name'] for t in b.tyres)
+            return ', '.join(x for x in (names or size and 'The car\'s own tyre', size) if x) or 'As the car came'
         if category == 'weight':
             return self.cat.part('weight', b.weight)['name']
         return f'{b.power:+g}%' if b.power else 'As the car came'
@@ -339,7 +345,9 @@ class Window(QtWidgets.QMainWindow):
         rows.append(('Click range', 'low-speed ×{} to ×{}, high-speed ×{} to ×{} of the baseline'.format(*doc['click_span']['slow'], *doc['click_span']['fast'])))
         return part['name'], rows, ['Damping keeps the share of critical damping the car came with, on the new springs. '
                                     f'A kit of this kind has camber top mounts: {part["camber_mounts"]}. '
-                                    'They are not modelled; the car keeps the camber range it has.']
+                                    + (f'On front struts they open the pit menu to {doc["camber_mounts"]["front"]["most_negative_deg"]:g} degrees of '
+                                       'camber if it did not reach that far; the rear range stays the car\'s own.'
+                                       if 'front' in part['camber_mounts'] else 'The car keeps the camber range it has.')]
 
     def anti_roll_bars_detail(self, doc, part):
         if part is None:
@@ -416,14 +424,16 @@ class Window(QtWidgets.QMainWindow):
                 ('Wear', f'{part["wear_rate"]["value"]:g} × the reference compound\'s')]
         try:
             ref, factor = reference(part, cars, self.cat, self.profile)
-            made = [size_made(part, ref['width'][a], ref['radius'][a]) or 'not listed' for a in ('front', 'rear')]
+            made = [size_made(part, ref['width'][a], ref['radius'][a], tyre_size(self.profile, ref, a)) or 'not listed' for a in ('front', 'rear')]
             rows += [('On this car', f'the car\'s {esc(ref["name"])} compound with {100 * (factor - 1):+.1f}% grip'),
-                     ('Made in the car\'s size', f'{made[0]} front, {made[1]} rear')]
+                     ('Made in the car\'s own size', f'{made[0]} front, {made[1]} rear')]
             note = []
         except AssertionError as e:
             note = [str(e)]
         return part['name'], rows, note + ['Tick a tyre to fit it. The car starts on the first one ticked, and the tyres it came '
-                                           'with stay selectable in the pits.']
+                                           'with stay selectable in the pits.',
+                                           'A size typed below goes on every tyre ticked, or on the car\'s own tyre if none is. Extra width '
+                                           'adds a little grip, worked out from how the tyre\'s own grip falls with load: an estimate.']
 
     def weight_detail(self, doc, part):
         pct, mass = part['percent']['value'], Car.read(self.files).mass
@@ -442,6 +452,8 @@ class Window(QtWidgets.QMainWindow):
         part that is on the car."""
         while self.form.rowCount():
             self.form.removeRow(0)
+        if category == 'tyres':
+            return self.draw_tyre_sizes()
         c = getattr(self.build, category, None) if category in ('coilovers', 'anti_roll_bars') else None
         on = bool(part and c and c['part'] == part['id'])
         self.settings.setVisible(on)
@@ -491,6 +503,34 @@ class Window(QtWidgets.QMainWindow):
         for a in part['adjusters']:
             self.form.addRow(f'{a["label"]}, of {a["clicks"]}', spin(clicks[a['id']], 0, a['clicks'], ' clicks from full soft', click(a['id'])))
 
+    def draw_tyre_sizes(self):
+        """Two boxes to type a size in, for every tyre of the build. What is typed is taken on Enter or on leaving
+        the box, and the boxes are not redrawn then, so the next one can be tabbed to."""
+        self.settings.setVisible(True)
+        t = text(self.files, 'tyres.ini')
+        now = int(num(ini(t).get('COMPOUND_DEFAULT', {}).get('INDEX')))
+        cars = compounds(t)
+        ref = next((c for c in cars if c['index'] == now), cars[0])
+
+        def typed(axle, box):
+            def done():
+                size = {**(self.build.tyre_size or {}), axle: box.text().strip() or None}
+                size = size if any(size.values()) else None
+                if size != self.build.tyre_size:
+                    self.build.tyre_size = size
+                    self.refresh()
+            return done
+
+        for axle, sec in AXLES:
+            box = QtWidgets.QLineEdit((self.build.tyre_size or {}).get(axle) or '')
+            try:
+                own = sizes.own_size(ini(t)[sec + ref['suffix']], tyre_size(self.profile, ref, axle)).text
+            except AssertionError:
+                own = 'the car\'s own size'
+            box.setPlaceholderText(f'{own} as the car came; type another, like 265/35R18')
+            box.editingFinished.connect(typed(axle, box))
+            self.form.addRow(f'{axle.capitalize()} size', box)
+
     # ---------------------------------------------------------------- before and after
 
     def draw_compare(self):
@@ -512,7 +552,10 @@ class Window(QtWidgets.QMainWindow):
                      row(f'{name} ride frequency', x['frequency'], y['frequency'], 'Hz', 2),
                      row(f'{name} ride height', x['height_mm'], y['height_mm'], 'mm against design'),
                      row(f'{name} travel to the stops', x['bump_left_mm'], y['bump_left_mm'], 'mm at rest'),
-                     row(f'{name} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1)]
+                     row(f'{name} anti-roll bar', a['arb'][axle] / 1000, b['arb'][axle] / 1000, 'N/mm', 1),
+                     row(f'{name} tyre radius', a['tyre'][axle]['radius_mm'], b['tyre'][axle]['radius_mm'], 'mm', 1)]
+            if a['tyre'][axle]['grip'] and b['tyre'][axle]['grip']:
+                rows.append(row(f'{name} tyre grip', a['tyre'][axle]['grip'], b['tyre'][axle]['grip'], 'sideways, at rest', 3))
         rows.append(row('Roll stiffness at the front', 100 * a['roll_front_share'], 100 * b['roll_front_share'], '% of the car\'s'))
         rows += [row(f'{axle.capitalize()} brake torque', a['brakes'][axle], b['brakes'][axle], 'Nm at each wheel') for axle in ('front', 'rear')]
         rows.append(row('Braking at the front', 100 * a['brakes']['share'], 100 * b['brakes']['share'], '% of the car\'s', 1))
@@ -595,6 +638,12 @@ def selftest(win, app, out):
             pick('brake_pads', 'track')
             pick('brake_kit', 'six-four')
             pick('tyres', 'yokohama-advan-a052')
+            for i, size in enumerate(('265/35 r19', '295/30R19')):
+                box = win.form.itemAt(i, QtWidgets.QFormLayout.FieldRole).widget()
+                box.setText(size)
+                box.editingFinished.emit()
+            assert win.error is None and [x['size'] for x in win.report['parts']['tyres'][0]['resized'].values()] == ['265/35R19', '295/30R19']
+            pick('tyres')
             pick('weight', 'gutted')
             pick('power')
             win.power.setValue(10)
