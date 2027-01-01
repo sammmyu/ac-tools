@@ -146,3 +146,16 @@ def test_no_template_is_reported(main):
         M.ensure_material(m, 'carbon')
     with pytest.raises(AssertionError, match='material must be'):
         M.ensure_material(m, 'paint')
+
+
+def test_keeps_a_tag_left_after_the_model(car_dir, tmp_path):
+    """Some tools stamp a short text onto the end of a model: it is read all the same and written back. Megabytes there are
+    locked meshes, which stay refused."""
+    small = min((p for p in car_dir.glob('*.kn5') if p.name != 'collider.kn5'), key=lambda p: p.stat().st_size).read_bytes()
+    p = tmp_path / 'tagged.kn5'
+    p.write_bytes(small + b'SOME_TOOLS_TAG')
+    m = M.read_model(p)
+    assert m.trailer == b'SOME_TOOLS_TAG' and M.model_bytes(m) == p.read_bytes()
+    p.write_bytes(small + bytes(4096))
+    with pytest.raises(AssertionError, match='locked'):
+        M.read_model(p)
