@@ -42,7 +42,7 @@ def test_the_car_passed_in_is_left_alone_and_the_same_build_gives_the_same_car(f
 
 
 def test_a_build_survives_saving(tmp_path):
-    b = Build(coilovers=dict(part='track', ride_height_mm=[-10, -5], clicks=dict(rebound=14)), tyres=['yokohama-advan-neova-ad09'],
+    b = Build(coilovers=dict(part='track', ride_height_mm=[-10, -5], clicks=dict(rebound=14), springs_n_mm=[150, None]), tyres=['yokohama-advan-neova-ad09'],
               anti_roll_bars=dict(part='track', holes=[None, 2]),
               weight='clubsport', power=7.5, suffix='cs')
     b.save(tmp_path / 'b.json')
@@ -368,6 +368,42 @@ def test_fitting_a_softer_kit_than_the_car_has_is_said():
     stiff['suspensions.ini'] = stiff['suspensions.ini'].replace(b'SPRING_RATE=60000', b'SPRING_RATE=160000').replace(b'SPRING_RATE=45000', b'SPRING_RATE=120000')
     _, report = fit(stiff, name=OTHER, coilovers=dict(part='street'))
     assert any('already stiffer' in n for n in report['notes'])
+
+
+def test_springs_can_be_given_in_place_of_the_kits(files):
+    out, report = fit(files, coilovers=dict(part='clubsport', springs_n_mm=[130, None]))
+    was, car = Car.read(files), Car.read(out)
+    assert car.front.rate == pytest.approx(130e3 * 0.96 ** 2, abs=50) and car.rear.rate == pytest.approx(120e3 * 0.576 ** 2, abs=50)
+    assert car.front.height == pytest.approx(was.front.height, abs=1e-4), 'the car still sits where it did'
+    assert ratio(car.front, 'DAMP_REBOUND') == pytest.approx(ratio(was.front, 'DAMP_REBOUND'), rel=5e-3), 'and the damping follows the spring'
+    assert report['parts']['coilovers']['springs'] == dict(given='spring', axles=dict(front=dict(rate=130, kit=pytest.approx(110), usual=[88, 138])))
+    assert not report['notes']
+
+
+def test_a_spring_outside_its_tiers_range_is_fitted_and_said(files):
+    out, report = fit(files, coilovers=dict(part='street', springs_n_mm=[140, 120]))
+    assert Car.read(out).front.rate == pytest.approx(140e3 * 0.96 ** 2, abs=50)
+    assert report['notes'] == ['a front spring rate of 140 N/mm is outside the 48 to 72 usual for street coilovers on this car']
+    with pytest.raises(AssertionError, match='outside 10 to 600'):
+        fit(files, coilovers=dict(part='street', springs_n_mm=[1, None]))
+
+
+def test_a_car_with_no_motion_ratios_takes_the_rate_at_the_wheel(files):
+    out, report = fit(files, name=OTHER, coilovers=dict(part='track', wheel_rates_n_mm=[90, 70]))
+    assert (Car.read(out).front.rate, Car.read(out).rear.rate) == (90000, 70000)
+    assert report['parts']['coilovers']['springs']['given'] == 'wheel'
+    with pytest.raises(AssertionError, match='not known.*wheel_rates_n_mm'):
+        fit(files, name=OTHER, coilovers=dict(part='track', springs_n_mm=[90, 70]))
+    with pytest.raises(AssertionError, match='known.*springs_n_mm'):
+        fit(files, coilovers=dict(part='track', wheel_rates_n_mm=[90, 70]))
+
+
+@pytest.mark.parametrize('name', ['mby_bmw_e46_m3', 'renault_sport_megane_rs_trophy_2012', E92])
+def test_each_tier_is_at_least_as_stiff_as_the_one_below_it(files, name):
+    cars = [Car.read(fit(files, name=name, coilovers=dict(part=p))[0]) for p in ('street', 'clubsport', 'track')]
+    for axle in ('front', 'rear'):
+        rates = [c.axle(axle).rate for c in cars]
+        assert rates == sorted(rates) and rates[0] < rates[-1], axle
 
 
 def progressive(fixed, rate=110000):

@@ -201,6 +201,8 @@ def describe(report):
         else:
             how = f'derived: the car\'s own wheel rates scaled {basis["scale"]:.2f}x to a {basis["frequency_hz"]:g} Hz ride'
         out.append(f'coilovers: {c["name"]}, {how}')
+        for axle, x in c['springs']['axles'].items():
+            out.append(f'  {axle} {c["springs"]["given"]} rate: {x["rate"]:g} N/mm in place of the kit\'s {x["kit"]:.3g}')
         clicks = ', '.join(f'{k} {v}' for k, v in c['clicks'].items())
         out.append(f'  pit menu: ride height and {clicks} (clicks from full soft)')
         if c.get('front_camber_deg'):
