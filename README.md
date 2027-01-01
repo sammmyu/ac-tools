@@ -10,6 +10,7 @@ Personal tools for working with Assetto Corsa car mods. Each tool lives in its o
 | [wheel-kit](wheel-kit/) | Models aftermarket 18 or 19 inch wheels (a split-rim mesh, a ten spoke and a six spoke) and puts them on a car. |
 | [ffb-gain](ffb-gain/) | An in-game app that sets the current car's force feedback gain, with room for long car names. |
 | [car-volume](car-volume/) | An in-game app that turns down cars that are too loud and remembers the volume for each one. |
+| [auto-blip](auto-blip/) | An in-game app that blips the throttle on downshifts made with an H-pattern shifter. |
 
 ## Setup
 
