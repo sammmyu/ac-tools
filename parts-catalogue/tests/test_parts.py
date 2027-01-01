@@ -3,8 +3,8 @@ import math
 
 import pytest
 
-from acparts import catalogue
-from acparts.car import Car, bars, brakes, compounds, facts, ini, num, pit_entry, table, text
+from acparts import catalogue, sizes
+from acparts.car import Car, bars, brakes, compounds, facts, grip, ini, num, pit_entry, table, text
 from acparts.parts import Build, apply, brake_reach, card, default_clicks
 
 from conftest import BRAKES, CARD, SEMIS, SETUP, STREET, TYRES_HEAD, data
@@ -163,6 +163,74 @@ def test_a_grip_table_written_in_the_ini_itself_is_scaled_there():
     out, _ = fit(patch_tyres('(0=2.0|3000=1.5)'), name=E46, tyres=['yokohama-advan-neova-ad09'])
     assert ini(text(out, 'tyres.ini'))['FRONT_1']['DY_CURVE'] == '(0=1.9798|3000=1.48485)'
     assert 'ad9_dy_front.lut' not in out
+
+
+# ---------------------------------------------------------------- tyre sizes
+
+@pytest.mark.parametrize('typed, text, diameter', [
+    ('265/35R18', '265/35R18', 642.7), (' 265/35 zr 18 ', '265/35R18', 642.7), ('265 35 18', '265/35R18', 642.7),
+    ('265-35-18', '265/35R18', 642.7), ('265/645R18', '265/645R18', 645)])
+def test_a_size_is_read_however_it_is_typed(typed, text, diameter):
+    s = sizes.parse(typed)
+    assert (s.text, s.width, s.rim) == (text, 265, 18) and s.diameter == pytest.approx(diameter)
+
+
+@pytest.mark.parametrize('typed', ['wide', '265', '265/35', '26/35R18', '265/35R99', '265/99R24', '265/300R18', '265/35R18 x'])
+def test_what_is_not_a_size_is_refused_with_how_to_write_one(files, typed):
+    with pytest.raises(AssertionError, match='265/35R18'):
+        fit(files, tyre_size=dict(front=typed))
+
+
+def test_a_wider_tyre_grips_as_the_narrower_one_did_at_a_smaller_load(files):
+    out, report = fit(files, tyres=['yokohama-advan-neova-ad09'], tyre_size=dict(front='295/30R19'))
+    plain, _ = fit(files, tyres=['yokohama-advan-neova-ad09'])
+    new, was = (ini(text(f, 'tyres.ini')) for f in (out, plain))
+    carries = (295 / 245) ** sizes.WIDTH_LOAD
+    for way in 'YX':
+        for load in (2000, 4000, 7000):
+            assert grip(out, new['FRONT_2'], load, way) == pytest.approx(grip(plain, was['FRONT_2'], load / carries, way), rel=1e-4)
+    assert num(new['FRONT_2']['WIDTH']) == 0.295 and num(new['FRONT_2']['RADIUS']) == pytest.approx((19 * 25.4 + 2 * 295 * .3) / 2000, abs=1e-5)
+    assert new['FRONT_2']['RIM_RADIUS'] == '0.254', 'the same 19 inch rim'
+    assert new['REAR_2'] == was['REAR_2'] and new['FRONT_1'] == was['FRONT_1'], 'the other end and the car\'s own tyres are untouched'
+    x = report['parts']['tyres'][0]['resized']
+    assert list(x) == ['front'] and (x['front']['was'], x['front']['size']) == ('245/35R19', '295/30R19')
+    assert 0.01 < x['front']['grip_gain'] < 0.04, 'a fifth more width is worth a few percent, not a fifth'
+
+
+def test_a_narrower_tyre_loses_grip_and_the_same_size_changes_nothing(files):
+    narrow, report = fit(files, tyre_size=dict(front='205/40R19'))
+    assert report['parts']['tyres'][0]['resized']['front']['grip_gain'] < 0
+    same, report = fit(files, tyre_size=dict(front='245/35R19'))
+    assert report['parts']['tyres'][0]['resized']['front']['grip_gain'] == pytest.approx(0, abs=1e-4)
+    assert not any('rolling radius' in n for n in report['notes'])
+
+
+def test_a_size_on_its_own_resizes_the_tyre_the_car_starts_on(files):
+    b = Build(tyre_size=dict(front='265/35R19', rear='295/30R19'))
+    assert not b.empty and Build(tyre_size=dict(front='', rear=None)).empty
+    out, report = apply(files, b, CAT, E92)
+    t = text(out, 'tyres.ini')
+    assert [c['name'] for c in compounds(t)] == ['Street', 'Semislicks', 'Semislicks resized'] and facts(out)['default_compound'] == 2
+    assert report['parts']['tyres'][0]['grip_factor'] == 1 and not any('not listed' in n for n in report['notes'])
+    assert any('lower at the' in n or 'higher at the' in n for n in report['notes'])
+    with pytest.raises(AssertionError, match='front and rear'):
+        Build.from_dict(dict(tyre_size=dict(left='265/35R19')))
+
+
+def test_a_size_the_tyre_is_not_made_in_is_fitted_with_a_note(files):
+    _, report = fit(files, tyres=['yokohama-advan-a052'], tyre_size=dict(front='265/35R18', rear='345/30R19'))
+    assert report['parts']['tyres'][0]['sizes'] == dict(front='265/35R18', rear=None)
+    assert any('not listed in 345/30R19 (rear)' in n for n in report['notes'])
+
+
+def test_a_grip_table_is_stretched_over_load_from_the_real_size_not_the_tread_width():
+    files = patch_tyres()
+    out, report = fit(files, name=E46, tyres=['yokohama-advan-a052'], tyre_size=dict(front='265/35R18', rear='295/30R18'))
+    carries = (265 / 225) ** sizes.WIDTH_LOAD
+    assert table(text(out, 'a52_dy_front.lut'))[1] == (pytest.approx(3000 * carries, abs=1e-3), pytest.approx(1.3288 / 0.99, abs=1e-5))
+    front = ini(text(out, 'tyres.ini'))['FRONT_1']
+    assert num(front['WIDTH']) == pytest.approx(0.245 + 0.040), 'the car\'s own way of giving width is kept'
+    assert report['parts']['tyres'][0]['resized']['front']['was'] == '225/45R18'
 
 
 # ---------------------------------------------------------------- coilovers

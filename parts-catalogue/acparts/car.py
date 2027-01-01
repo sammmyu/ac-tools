@@ -175,6 +175,10 @@ class Car:
                               share_of * num(a.get('PROGRESSIVE_SPRING_RATE')))
         return cls(mass, share, **axles)
 
+    def wheel_load(self, key):
+        """Newtons on each tyre of an axle with the car at rest."""
+        return self.mass * (self.front_share if key == 'front' else 1 - self.front_share) / 2 * G
+
     def axle(self, key):
         return getattr(self, key)
 
@@ -193,6 +197,24 @@ def compounds(tyres):
                             radius=dict(front=num(front.get('RADIUS')), rear=num(rear.get('RADIUS'))),
                             grip=num(front.get('DY_REF') or front.get('DY0'))))
     return sorted(out, key=lambda c: c['index'])
+
+
+def grip(files, tyre, load, way='Y'):
+    """A tyre's peak grip with this many newtons on it, sideways (Y) or along (X): from its table of grip against
+    load if it has one, else from the numbers the game's own cars use. None if it has neither."""
+    ref, ref_load = tyre.get(f'D{way}_CURVE', ''), num(tyre.get('FZ0'))
+    if ref:
+        rows = ([tuple(num(v) for v in p.split('=')) for p in ref.strip('()').split('|') if '=' in p] if ref.startswith('(')
+                else table(text(files, ref)) if ref in files else [])
+        rows = sorted(rows)
+        if not rows:
+            return None
+        for (x0, y0), (x1, y1) in zip(rows, rows[1:]):
+            if x0 <= load <= x1 and x1 > x0:
+                return y0 + (y1 - y0) * (load - x0) / (x1 - x0)
+        return rows[0][1] if load < rows[0][0] else rows[-1][1]
+    at, power = num(tyre.get(f'D{way}_REF')), num(tyre.get(f'LS_EXP{way}'))
+    return at * (load / ref_load) ** (power - 1) if at and power and ref_load and load > 0 else None
 
 
 def power_curve(files):
@@ -214,6 +236,9 @@ def facts(files):
         a = car.axle(key)
         out[key] = dict(rate=a.rate, frequency=a.frequency, height_mm=1000 * a.height, bump_left_mm=1000 * a.bump_left,
                         damping=dict(a.damping))
+    sfx = f'_{default}' if default else ''
+    out['tyre'] = {key: dict(width_mm=1000 * num(x.get('WIDTH')), radius_mm=1000 * num(x.get('RADIUS')), grip=grip(files, x, car.wheel_load(key)))
+                   for key, sec in AXLES for x in [ini(t).get(sec + sfx) or ini(t).get(sec, {})]}
     out['arb'] = bars(files)
     out['roll_front_share'] = roll_share(files)
     out['brakes'] = brakes(files)
