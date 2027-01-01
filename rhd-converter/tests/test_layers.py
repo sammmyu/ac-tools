@@ -171,3 +171,14 @@ def test_a_layer_whose_tool_is_missing_stops_the_car_being_remade(car, monkeypat
         layers.apply(d, 'parts', dict(mass=1580), **QUIET)
     assert snapshot(d) == with_kit
     assert layers.restore(d), 'putting the originals back needs no tool at all'
+
+
+def test_below_shows_the_car_without_a_layer_and_writes_nothing(car):
+    d, _ = car
+    layers.apply(d, 'parts', dict(mass=1500), **QUIET)
+    layers.apply(d, 'aero', dict(span=3), **QUIET)
+    was = snapshot(d)
+    state = layers.below(d, 'aero')
+    assert b'TOTALMASS=1500' in state.files['car.ini'] and state.read('body.kn5') == b'model'
+    assert b'TOTALMASS=1680' in layers.below(d, 'parts').files['car.ini']
+    assert snapshot(d) == was
