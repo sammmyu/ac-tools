@@ -23,7 +23,7 @@ def views(eye, hub, wiper, cfg):
     v = {
         'driver_eye': ((ex, ey, ez), (ex, ey - .17, ez + .9), 75, {}),
         'wide': ((0, ey + .04, ez - .25), (0, ey - .26, ez + .9), 80, {'inside': True}),
-        'cluster': ((hx, hy + .03, hz + .02), (hx, hy - .02, hz + .3), 45, {'inside': True, 'nowheel': True}),
+        'cluster': ((ex, ey, ez), (hx, hy + .05, hz + .24), 25, {'inside': True, 'nowheel': True}),   # from the eye: nothing but the wheel is in the way
         'wheel': ((hx, hy + .1, hz - .45), (hx, hy - .03, hz + .1), 50, {'inside': True}),
         'centre_stack': ((0, hy - .02, hz - .25), (0, hy - .22, hz + .2), 55, {'inside': True}),
         'console': ((0, ey - .05, ez + .1), (0, hy - .45, ez + .3), 65, {'inside': True}),
@@ -45,7 +45,7 @@ def views(eye, hub, wiper, cfg):
 
 def _load(car_dir, cfg, driver_dir):
     files = acd.load_data(car_dir)
-    k = F.read_kn5(model_files(car_dir, files)[0])
+    k = F.read_car_kn5(model_files(car_dir, files)[0])
     name = re.search(r'(?m)^NAME=(\S+)', files['driver3d.ini'].decode('latin-1'))[1]
     driver = F.read_kn5(Path(driver_dir) / f'{name}.kn5')
     steer = F.read_ksanim(car_dir / 'animations/steer.ksanim')

@@ -13,14 +13,34 @@ MARKER = '.acrhd_generated'
 SKIP = {'data.acd', 'data_backup_cm.acd'}
 
 
+def flipped(v):
+    """A number as it is written, with the other sign."""
+    return v if float(v) == 0 else v[1:] if v[0] == '-' else '-' + v.lstrip('+')
+
+
 def negate_x(text, keys):
     """Flip the sign of the first component of 'KEY=x,y,z' lines, leaving all other bytes alone."""
-    def flip(m):
-        v = m[2]
-        return m[1] + (v if float(v) == 0 else v[1:] if v[0] == '-' else '-' + v.lstrip('+'))
-    out, n = re.subn(rf'(?m)^((?:{"|".join(keys)})[ \t]*=[ \t]*)([-+]?[\d.]+)(?=[ \t]*,)', flip, text)
+    out, n = re.subn(rf'(?m)^((?:{"|".join(keys)})[ \t]*=[ \t]*)([-+]?[\d.]+)(?=[ \t]*,)', lambda m: m[1] + flipped(m[2]), text)
     assert n, f'none of {keys} found'
     return out
+
+
+PATCH_WIPER_KEYS = r'GROUP_\d+_(?:PIVOT|END|RUBBER_FROM|RUBBER_TO|AXIS(?:_OFFSET_\d+)?|ANGLE_(?:FROM|TO))'
+
+
+def mirror_patch_wipers(text):
+    """Custom Shaders Patch can sweep the wipers itself, from pivots, blade ends, an axis and a sweep angle the car
+    gives under [ANIMATED_WIPER_...] in extension/ext_config.ini; a car that does so usually has no wiper animation
+    of its own. These are reflected with the wipers: points and axes change side, and the sweep turns the other way
+    (a turn seen in a mirror is the same turn about the mirrored axis, backwards). Returns (text, sections changed)."""
+    done = 0
+
+    def section(m):
+        nonlocal done
+        body, n = re.subn(rf'(?m)^([ \t]*{PATCH_WIPER_KEYS}[ \t]*=[ \t]*)([-+]?[\d.]+)', lambda v: v[1] + flipped(v[2]), m[0])
+        done += bool(n)
+        return body
+    return re.sub(r'(?ms)^[ \t]*\[[ \t]*ANIMATED_WIPER[^\]\r\n]*\].*?(?=^[ \t]*\[|\Z)', section, text), done
 
 
 def edit(path, *fns):
@@ -139,15 +159,15 @@ def build(cfg, build_root):
 
     # models: named after the folder on most mods (then renamed with it), after the base car on Kunos upgrades
     models = [dst / p.name for p in model_files(src, files)]
-    moved, wiper_nodes = {}, set()
+    moved, alone, wiper_nodes = {}, {}, set()      # wiper_nodes: every node whose frame is reflected, wipers and others
     for p in models:
-        k, log = F.read_kn5(p), []
+        k, log = F.read_car_kn5(p), []
         key = model_key(models[0], p)
         # the lower-detail models bake the cabin into meshes whose names mean something else in the others
         parts = cfg.get('lod_parts', {}).get(key, {})    # ... or, in a mesh that spans the car, into a few pieces of it
         own = dict(cfg, interior_extra=[*cfg['interior_extra'], *cfg.get('lod_interior', {}).get(key, ()), *parts], parts=parts)
         ext = exterior_symmetry(k, own)
-        convert(k, own, log, moved)
+        convert(k, own, log, moved, alone, wiper_nodes)
         if cfg['mirror_wipers']:
             wiper_nodes |= mirror_wipers(k, own, log)
         p.unlink()
@@ -185,9 +205,17 @@ def build(cfg, build_root):
         if names & wiper_nodes:
             a = mirror_wiper_anim(a, wiper_nodes)
         if names & set(moved):
-            a = retarget_anim(a, moved)
+            a = retarget_anim(a, moved, alone)
         if names & (wiper_nodes | set(moved)):
             p.write_bytes(F.ksanim_bytes(a))
+
+    # wipers that Custom Shaders Patch sweeps from numbers in the car's own config
+    patch = dst / 'extension/ext_config.ini'
+    if cfg['mirror_wipers'] and patch.is_file():
+        t, n = mirror_patch_wipers(patch.read_bytes().decode('latin-1'))
+        if n:
+            patch.write_bytes(t.encode('latin-1'))
+        report['patch_wipers'] = n
 
     # data
     sfx = cfg.get('name_suffix', ' ' + hand)

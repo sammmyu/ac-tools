@@ -128,7 +128,21 @@ def mirror_wiper_anim(anim, nodes):
     return F.Anim(anim.version, tracks)
 
 
-def retarget_anim(anim, moved):
-    """Follow nodes whose rest matrix was right-multiplied by moved[name] (the slid wheel, needles, ...)."""
-    return F.Anim(anim.version, [(n, F.mats_track(anim, F.track_mats(anim, fr) @ moved[n]) if n in moved else fr)
-                                 for n, fr in anim.tracks])
+def retarget_anim(anim, moved, alone=None):
+    """Follow nodes whose rest matrix was right-multiplied by moved[name] (the slid wheel, needles, ...).
+
+    What moves inside a unit keeps its motion as the unit keeps its layout. A unit that is one node may also
+    travel as a whole (a screen that comes up out of the dash): alone[name] is (where it rests, what mirrors a
+    step) in its parent's frame, and its way from there is mirrored with the cabin it travels through, not
+    turned with the unit, so it arrives in the mirrored place."""
+    tracks = []
+    for n, fr in anim.tracks:
+        if n in moved:
+            was = F.track_mats(anim, fr)
+            now = was @ moved[n]
+            if alone and n in alone:
+                rest, mirror = alone[n]
+                now[:, 3, :3] += (was[:, 3, :3] - rest) @ (mirror - moved[n][:3, :3])
+            fr = F.mats_track(anim, now)
+        tracks.append((n, fr))
+    return F.Anim(anim.version, tracks)
