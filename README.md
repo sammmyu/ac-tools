@@ -7,6 +7,8 @@ Personal tools for working with Assetto Corsa car mods. Each tool lives in its o
 | [rhd-converter](rhd-converter/) | Converts a car between left- and right-hand drive and installs it nested under the original. |
 | [aero-kit](aero-kit/) | Fits a rear wing, front splitter and canards to a car with matching aero physics, nested under the original. |
 | [parts-catalogue](parts-catalogue/) | A modding shop: fits coilovers, anti-roll bars, brake pads, a big brake kit, tyres, a weight level and a power change from a catalogue of real-world numbers. |
+| [ffb-gain](ffb-gain/) | An in-game app that sets the current car's force feedback gain, with room for long car names. |
+| [car-volume](car-volume/) | An in-game app that turns down cars that are too loud and remembers the volume for each one. |
 
 ## Setup
 
