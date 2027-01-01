@@ -23,6 +23,9 @@ FADE_OVER = 20.0                # a tyre that goes off when hot has lost its who
 # heat model. From the example in the patch's own wiki (CORE_TO_AMBIENT 0.002, CARCASS_TO_CORE 0.025): the core then
 # settles 93% of the way from the air's temperature to the carcass's
 CORE_LEAK = 0.08
+# every number that puts heat into a tyre. What takes it out again goes by how far the tyre is over the air's temperature,
+# so scaling all of these scales that
+HEAT = ('FRICTION_K', 'ROLLING_K', 'SURFACE_ROLLING_K', 'CARCASS_ROLLING_K', 'BRAKE_TO_CORE')
 # where each damper adjuster goes on the pit menu's DAMPERS tab (row, help text), as the game's own race cars have them
 DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_REBOUND': (2, 'REBOUND'),
               'DAMP_FAST_REBOUND': (3, 'FREBOUND')}
@@ -191,6 +194,15 @@ def _core_heat(b, section):
     return setv(b, section, 'CORE_TO_AMBIENT', fmt(most, 6)) if 0 < most < num(own.get('CORE_TO_AMBIENT')) else b
 
 
+def _heated(b, section, by):
+    """A section of a tyre's heat model with the heat the tyre makes scaled."""
+    own = ini(b)[section]
+    for key in HEAT:
+        if by != 1 and num(own.get(key)):
+            b = setv(b, section, key, fmt(num(own[key]) * by, 7))
+    return b
+
+
 def _warmers(files, t, index):
     """The tyres file with its warmers at the temperature the tyre the car starts on grips best, and what they were
     and are now. None for the second if the car does not set them or they are already that warm."""
@@ -212,6 +224,7 @@ def _tyres(files, build, cat, profile, before, report):
     nl, cars = eol(t), compounds(t)
     want = {a: sizes.parse(s) for a, s in typed.items()}
     default = int(num(ini(t).get('COMPOUND_DEFAULT', {}).get('INDEX')))
+    heat = (profile or {}).get('tyre_heat', {}).get('value', 1)     # for a car whose own tyres run cooler than real ones
     for part_id in build.tyres or [None]:
         if part_id:
             tyre = cat.part('tyres', part_id)
@@ -261,11 +274,11 @@ def _tyres(files, build, cat, profile, before, report):
                 assert name not in files, f'{name} already exists in the car data'
                 files[name] = table_text(_hot_curve(table(text(files, curve)), fade), nl).encode('latin-1')
                 th = setv(th, f'THERMAL_{sec}_{n}', 'PERFORMANCE_CURVE', name)
-            t = append(append(t, b), th)
+            t = append(append(t, b), _heated(th, f'THERMAL_{sec}_{n}', heat) if part_id else th)
             core = f'THERMAL2_{sec}'        # the patch's second heat model, on the cars that have it
             if core + ref['suffix'] in ini(t):
                 b = re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1)
-                t = append(t, _core_heat(b, f'{core}_{n}') if part_id else b)
+                t = append(t, _heated(_core_heat(b, f'{core}_{n}'), f'{core}_{n}', heat) if part_id else b)
             made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle], want[axle].text if axle in want else tyre_size(profile, ref, axle))
         if not fitted:                                  # the car starts on the first tyre of the build
             t = setv(t, 'COMPOUND_DEFAULT', 'INDEX', n) if 'COMPOUND_DEFAULT' in ini(t) else append(t, f'[COMPOUND_DEFAULT]\nINDEX={n}')
