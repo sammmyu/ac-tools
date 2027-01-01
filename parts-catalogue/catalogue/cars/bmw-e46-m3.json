@@ -3,7 +3,15 @@
   "name": "BMW M3 E46 (S54)",
   "cars": ["mby_bmw_e46_m3", "mby_bmw_e46_m3_*"],
   "sources": {
+    "setup-sheet": {"title": "Fat Cat Motorsports ride harmony sheet for the E46 M3, its table of motion ratios", "url": "https://nam3forum.com/forums/filedata/fetch?id=296586"},
     "car-data": {"title": "The Maid Cafe mod's own tyres.ini, which names the tyre and notes its sizes", "url": ""}
+  },
+  "motion_ratio": {
+    "about": "Spring travel over wheel travel; wheel rate = spring rate x ratio squared. The sheet credits an owner for its rear figures. The Maid Cafe mod's own notes, made separately, give 0.908 to 0.97 at the front, 0.623 for the rear spring and 1.086 for the rear damper.",
+    "front_spring": 0.938,
+    "rear_spring_stock_position": 0.63,
+    "rear_damper": 1.15,
+    "source": "setup-sheet", "confidence": "medium"
   },
   "compounds": {
     "about": "Which class of real tyre each compound the car ships with stands for. The mod's one compound is a named tyre, so it is its own class.",

@@ -1,7 +1,7 @@
 {
   "category": "coilovers",
   "title": "Coilovers",
-  "about": "Three generic kits. On a car the catalogue has a fitment for, the springs are those of a real kit; on any other car they come from the tier's ride-frequency target and the car's own corner weights.",
+  "about": "Three generic kits. On a car the catalogue has a fitment for, the springs are those of a real kit; on any other car they come from the tier's ride-frequency target and the car's own corner weights. Either end can be given another rate instead.",
   "sources": {
     "ohlins-rt": {"title": "Öhlins Road & Track BMS MI40S1 mounting instruction", "url": "https://ohlins.com/storage/E98C0CA7F8F9866D142850DE2B6DCA0E536D30B8CAFC6356BB17B8506BE0DCCC/fa3b48fe16614022b4c2b6509e68b814/pdf/media/fab8c5b9d31f4fc38b13507435feec1f/MI_BMSMI40S1_0.pdf"},
     "kw-cs-tuv": {"title": "KW Clubsport 2-way, TÜV approval 1119/13", "url": "https://docs.kwsuspension.de/ga-KWCS-20857-867_1119-13.pdf"},
@@ -12,11 +12,18 @@
     "st-xta": {"title": "KW blog on the ST XTA for the M3 (rebound adjustment only)", "url": "https://blog-de.kwautomotive.net/genial-das-st-xta-auch-fur-den-bmw-m3-lieferbar/"},
     "mcs-plots": {"title": "MCS force against speed plots, one curve per click", "url": "https://motioncontrolsuspension.com/products/2-way-remote"},
     "vorshlag-e46": {"title": "BimmerWorld, Vorshlag front camber/caster plates for the E46 M3", "url": "https://www.bimmerworld.com/Vorshlag-Front-Camber-Caster-Plates-E46-M3.html"},
+    "ohlins-rt-e46": {"title": "Öhlins Road & Track BMS MI30S1 mounting instruction", "url": "https://essexparts.com/storage/wysiwyg/mi_bmsmi30s1_0.pdf"},
+    "nitron-r3-e46": {"title": "Inertia Lab, Nitron R3 for the E46 M3, its Dual Purpose package", "url": "https://inertialaboratory.com/products/suspension-coilover-nitron-r3-bmw-3-series-e46-m3"},
+    "ohlins-dedicated-e46": {"title": "Hinz Motorsport, Öhlins Dedicated Track BMU MU30S1 for the E46 M3", "url": "https://hinzmotorsport.com/products/ohlins-dedicated-track-coilover-kit-for-bmw-e46-3-series-m3"},
+    "nitron-r1-megane": {"title": "K-Tec Racing, Nitron R1 for the Megane III RS, with the rates Nitron recommends for road, track and full race (rear given as 400, 400 and 475 lb/in)", "url": "https://k-tecracing.com/products/nitron-megane-3rs-r1-coilover-suspension-kit"},
     "estimate": {"title": "This tool's own estimate, from the kits researched for the E92 M3", "url": ""}
   },
   "click_span": {
     "about": "How far an adjuster moves the damping it sets, as a share of the baseline, from full soft to full hard. Published plots show clicks move low-speed damping about fourfold and high-speed damping far less; the game takes equal steps, so the span is kept narrower than the real one.",
     "slow": [0.5, 1.5], "fast": [0.7, 1.3], "source": "mcs-plots", "confidence": "estimate"
+  },
+  "spring_range": {
+    "about": "Each tier's spring_range is how far either spring is usually taken from the kit's own, as a share of it. A rate outside it is fitted all the same, and said."
   },
   "camber_mounts": {
     "about": "How far the top mounts of a kit that has them let the front camber go. One maker's approximate figure for the E46 M3, which moves with ride height and spring diameter, used on any car with front struts.",
@@ -28,6 +35,7 @@
       "name": "Street coilovers",
       "summary": "Road use and the occasional track day",
       "frequency_hz": {"value": 1.9, "source": "estimate", "confidence": "estimate"},
+      "spring_range": {"value": [0.8, 1.2], "source": "estimate", "confidence": "estimate"},
       "adjusters": [
         {"id": "rebound", "label": "Rebound", "sets": "DAMP_REBOUND", "clicks": 16, "baseline": 8, "source": "st-xta", "confidence": "medium"}
       ],
@@ -38,6 +46,16 @@
           "springs_n_mm": {"front": 60, "rear": 120, "source": "ohlins-rt", "confidence": "high"},
           "rear_spring": "stock_position",
           "lowering_mm": {"front": [5, 35], "rear": [5, 35], "source": "ohlins-rt", "confidence": "high"}
+        },
+        "bmw-e46-m3": {
+          "based_on": "Öhlins Road & Track (BMS MI30S1)",
+          "springs_n_mm": {"front": 70, "rear": 110, "source": "ohlins-rt-e46", "confidence": "high"},
+          "rear_spring": "stock_position"
+        },
+        "renault-megane-3-rs": {
+          "based_on": "Nitron R1, road springs",
+          "springs_n_mm": {"front": 70, "rear": 70, "source": "nitron-r1-megane", "confidence": "medium"},
+          "rear_spring": "stock_position"
         }
       }
     },
@@ -46,6 +64,7 @@
       "name": "Clubsport coilovers",
       "summary": "Fast road and light track use",
       "frequency_hz": {"value": 2.3, "source": "estimate", "confidence": "estimate"},
+      "spring_range": {"value": [0.8, 1.25], "source": "estimate", "confidence": "estimate"},
       "adjusters": [
         {"id": "rebound", "label": "Rebound", "sets": "DAMP_REBOUND", "clicks": 16, "baseline": 7, "source": "kw-cs-manual", "confidence": "high"},
         {"id": "compression", "label": "Compression", "sets": "DAMP_BUMP", "clicks": 12, "baseline": 5, "source": "kw-cs-manual", "confidence": "high"}
@@ -58,6 +77,16 @@
           "rear_spring": "stock_position",
           "lowering_mm": {"front": [10, 40], "rear": [10, 40], "source": "kw-cs-tuv", "confidence": "high"},
           "bump_travel_mm": {"front": 10, "rear": 15, "source": "kw-cs-tuv", "confidence": "high"}
+        },
+        "bmw-e46-m3": {
+          "based_on": "Nitron R3, dual purpose springs",
+          "springs_n_mm": {"front": 100, "rear": 120, "source": "nitron-r3-e46", "confidence": "medium"},
+          "rear_spring": "stock_position"
+        },
+        "renault-megane-3-rs": {
+          "based_on": "Nitron R1, track springs",
+          "springs_n_mm": {"front": 90, "rear": 70, "source": "nitron-r1-megane", "confidence": "medium"},
+          "rear_spring": "stock_position"
         }
       }
     },
@@ -66,6 +95,7 @@
       "name": "Track coilovers",
       "summary": "A track car that is still driven to the circuit",
       "frequency_hz": {"value": 2.7, "source": "estimate", "confidence": "estimate"},
+      "spring_range": {"value": [0.8, 1.3], "source": "estimate", "confidence": "estimate"},
       "adjusters": [
         {"id": "rebound", "label": "Rebound", "sets": "DAMP_REBOUND", "clicks": 22, "baseline": 11, "source": "kw-comp-3way", "confidence": "high"},
         {"id": "low_speed", "label": "LS compression", "sets": "DAMP_BUMP", "clicks": 18, "baseline": 9, "source": "kw-comp-3way", "confidence": "high"},
@@ -78,6 +108,16 @@
           "springs_n_mm": {"front": 140, "rear": 200, "source": "ohlins-ttx", "confidence": "high"},
           "rear_spring": "stock_position",
           "lowering_mm": {"front": [10, 25], "rear": [10, 25], "source": "ohlins-ttx-dealer", "confidence": "medium"}
+        },
+        "bmw-e46-m3": {
+          "based_on": "Öhlins Dedicated Track (BMU MU30S1)",
+          "springs_n_mm": {"front": 120, "rear": 160, "source": "ohlins-dedicated-e46", "confidence": "medium"},
+          "rear_spring": "stock_position"
+        },
+        "renault-megane-3-rs": {
+          "based_on": "Nitron R1, full race springs",
+          "springs_n_mm": {"front": 110, "rear": 83, "source": "nitron-r1-megane", "confidence": "medium"},
+          "rear_spring": "stock_position"
         }
       }
     }

@@ -17,8 +17,8 @@ from . import catalogue
 from . import sizes
 from .car import AXLES, Car, bars, brakes, compounds, ini, num, text
 from .catalogue import CATEGORIES
-from .parts import (HEIGHT_RANGE, Build, apply, bar_holes, brake_reach, default_clicks, kit_torque, pad_bite, reference, size_made,
-                    wheel_rates, tyre_size)
+from .parts import (HEIGHT_RANGE, SPRING_KEYS, SPRING_LIMITS, Build, apply, bar_holes, brake_reach, default_clicks, kit_torque, pad_bite, reference, size_made,
+                    spring_choice, tyre_size, weighed, wheel_rates)
 
 LOAD, SAVE = 'Load build…', 'Save build…'
 BUILD, INSTALL = 'Preview build', 'Install as new car'
@@ -326,7 +326,7 @@ class Window(QtWidgets.QMainWindow):
     def coilovers_detail(self, doc, part):
         if part is None:
             return 'As the car came', [], ['The car keeps its own springs, dampers and ride height.']
-        rates, basis, fit = wheel_rates(part, self.cat, self.profile, Car.read(self.files))
+        rates, basis, fit = wheel_rates(part, self.cat, self.profile, weighed(self.files, self.build, self.cat))
         both = lambda d, unit='': f'{d["front"]:g} front, {d["rear"]:g} rear{unit}'
         wheel = f'{rates["front"] / 1000:.0f} front, {rates["rear"] / 1000:.0f} rear N/mm'
         if basis['kind'] == 'real kit':
@@ -448,7 +448,7 @@ class Window(QtWidgets.QMainWindow):
         return 'Power', rows, ['A rough guide to what each figure stands for.']
 
     def draw_settings(self, category, part):
-        """The fitted coilovers' ride height and clicks, or the fitted bars' holes. These rows only exist for the
+        """The fitted coilovers' springs, ride height and clicks, or the fitted bars' holes. These rows only exist for the
         part that is on the car."""
         while self.form.rowCount():
             self.form.removeRow(0)
@@ -498,6 +498,30 @@ class Window(QtWidgets.QMainWindow):
                 self.refresh()
             return changed
 
+        choice = spring_choice(part, self.cat, self.profile, weighed(self.files, self.build, self.cat))
+        key = SPRING_KEYS[choice['given']]
+        springs = list(c.get(key) or [None, None])
+
+        def spring(i, kit):
+            def changed(v):
+                springs[i] = None if v == kit else v
+                for k in SPRING_KEYS.values():      # a build from another car may give its springs the other way
+                    c.pop(k, None)
+                if any(springs):
+                    c[key] = springs
+                self.refresh()
+            return changed
+
+        for i, axle in enumerate(('front', 'rear')):
+            kit, (lo, hi) = round(choice['kit'][axle], 1), choice['usual'][axle]
+            s = QtWidgets.QDoubleSpinBox(minimum=SPRING_LIMITS[0], maximum=SPRING_LIMITS[1], decimals=1, singleStep=5,
+                                         suffix=f' N/mm, usually {lo} to {hi}')
+            s.setKeyboardTracking(False)        # taken when typing is done, not at every digit
+            s.setValue(springs[i] or kit)
+            s.setToolTip(f'The kit\'s own is {kit:g} N/mm.' + ('' if choice['given'] == 'spring' else
+                         ' This is the rate at the wheel: the catalogue has no motion ratios for this car, so a spring\'s own rate cannot be worked from.'))
+            s.valueChanged.connect(spring(i, kit))
+            self.form.addRow(f'{axle.capitalize()} spring' if choice['given'] == 'spring' else f'{axle.capitalize()} wheel rate', s)
         for i, axle in enumerate(('front', 'rear')):
             self.form.addRow(f'Ride height, {axle}', spin(heights[i], *HEIGHT_RANGE, ' mm from where it sits', height(i)))
         for a in part['adjusters']:
@@ -630,7 +654,11 @@ def selftest(win, app, out):
             out.mkdir(parents=True, exist_ok=True)
             assert win.report and not win.report['parts'], 'a car opens with nothing fitted'
             pick('coilovers', 'clubsport')
-            win.form.itemAt(0, QtWidgets.QFormLayout.FieldRole).widget().setValue(-10)
+            box = lambda i: win.form.itemAt(i, QtWidgets.QFormLayout.FieldRole).widget()
+            box(0).setValue(130)
+            box(1).setValue(150)
+            box(1).setValue(120)        # back to the kit's own
+            box(2).setValue(-10)
             pick('coilovers')
             pick('anti_roll_bars', win.cat.anti_roll_bars['parts'][0]['id'])
             win.form.itemAt(1, QtWidgets.QFormLayout.FieldRole).widget().setValue(2)
@@ -651,6 +679,7 @@ def selftest(win, app, out):
             b, r = win.build, win.report
             assert (b.coilovers['part'], b.coilovers['ride_height_mm'], b.tyres, b.weight, b.power) == \
                 ('clubsport', [-10, 0], ['yokohama-advan-a052'], 'gutted', 10.0), b
+            assert b.coilovers['springs_n_mm'] == [130, None], b
             assert b.anti_roll_bars['holes'] == [0, 1], b
             assert (b.brake_pads, b.brake_kit) == ('track', 'six-four'), b
             assert set(r['parts']) == {'coilovers', 'anti_roll_bars', 'brakes', 'tyres', 'weight', 'power'} and win.error is None

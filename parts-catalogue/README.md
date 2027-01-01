@@ -10,7 +10,7 @@ Early version. Nothing has been driven in the game yet; see Known limits.
 
 | Slot | Choices | Where the numbers come from |
 |---|---|---|
-| Coilovers | Street, Clubsport, Track | On a car the catalogue has a fitment for, a real kit's springs. On any other car, the car's own wheel rates scaled to the tier's ride frequency. |
+| Coilovers | Street, Clubsport, Track | On a car the catalogue has a fitment for, a real kit's springs. On any other car, the car's own wheel rates scaled to the tier's ride frequency. Either spring can be changed. |
 | Anti-roll bars | Street, Track; either end can stay stock | On a car the catalogue has a fitment for, each hole is as much stiffer than the stock bar as the real bar's maker says. On any other car, the car's own bars scaled by the tier's figures. |
 | Brake pads | Fast road, Track, Race | The pad's published friction over an estimate of a road pad's. Brake torque goes up in step. |
 | Big brake kit | 4-piston front and 2-piston rear; 6-piston front and 4-piston rear | On a car the catalogue has a fitment for, the kit's pistons and discs against the car's own. Otherwise it is taken to match the car's own brakes, so it changes nothing. |
@@ -18,13 +18,23 @@ Early version. Nothing has been driven in the game yet; see Known limits.
 | Weight | Full interior, Clubsport (-6%), Gutted (-13%) | A flat share of the car's mass. An estimate. |
 | Power | A percentage, -20 to +50 | The whole torque curve scaled. |
 
-The only car with real coilover fitments so far is the BMW M3 E90/E92/E93:
+Three cars have real coilover springs so far, given front / rear in N/mm:
 
-| Tier | Springs front / rear | Taken from |
-|---|---|---|
-| Street | 60 / 120 N/mm | Öhlins Road & Track |
-| Clubsport | 110 / 120 N/mm | KW Clubsport 2-way |
-| Track | 140 / 200 N/mm | Öhlins Advanced Trackday TTX |
+| Tier | BMW M3 E90/E92/E93 | BMW M3 E46 | Renault Megane III RS |
+|---|---|---|---|
+| Street | 60 / 120, Öhlins Road & Track | 70 / 110, Öhlins Road & Track | 70 / 70, Nitron R1 road |
+| Clubsport | 110 / 120, KW Clubsport 2-way | 100 / 120, Nitron R3 dual purpose | 90 / 70, Nitron R1 track |
+| Track | 140 / 200, Öhlins Advanced Trackday TTX | 120 / 160, Öhlins Dedicated Track | 110 / 83, Nitron R1 full race |
+
+Under a fitted kit, the shop has a box for each spring, with the range usual for the tier beside it:
+
+| Tier | Usual range, as a share of the kit's own spring |
+|---|---|
+| Street | 80% to 120% |
+| Clubsport | 80% to 125% |
+| Track | 80% to 130% |
+
+A rate outside the range is fitted all the same, with a note. On a car whose motion ratios the catalogue does not have, the boxes take the rate at the wheel instead.
 
 Anti-roll bars for the same car, as a percentage over the stock bar, hole by hole:
 
@@ -100,6 +110,8 @@ A build file looks like this; anything left out stays as the car came:
 }
 ```
 
+To fit other springs than the kit's, add `"springs_n_mm": [130, null]` to `coilovers`, front then rear; `null` keeps the kit's own. On a car whose motion ratios the catalogue does not have, use `"wheel_rates_n_mm"` instead. The tool says which one a car needs.
+
 Anti-roll bar holes are given front then rear and counted from the softest, which is 0. `null` leaves that end with the bar the car came with.
 
 Tests (most use a made-up car and need no game; the rest use the BMW from the game install and skip without it):
@@ -171,8 +183,11 @@ To give another car real coilover springs, add its platform file with its motion
 ## Known limits
 
 - **Not driven yet.** The files are written the way the game's own cars write them, and the numbers are checked by tests, but no build has been loaded in the game.
-- **Motion ratios for the M3 are community figures.** No BMW or vendor document was found. The rear is somewhere between 0.56 and 0.62.
-- **The M3's Street and Clubsport kits share a rear spring**, because both real kits use 120 N/mm there. On the already-stiffened S1 that is softer at the rear than the car as shipped.
+- **The Megane's motion ratios are estimates.** None is published. The front (0.92) comes from the strut positions in the game's car; the rear (0.9) has nothing behind it, and at 0.8 or 1.0 the rear would be 21% softer or 23% stiffer. Its spring rates are a dealer's listing of what the maker recommends.
+- **The ranges for spring rates are estimates**, not any maker's limits.
+- **A derived kit can be softer than the car.** On a car with no real springs in the catalogue that is already stiff, a tier's ride frequency can be below its own. The shop says so; give it stiffer springs.
+- **Motion ratios for the E9x M3 are community figures.** No BMW or vendor document was found. The rear is somewhere between 0.56 and 0.62.
+- **The E9x M3's Street and Clubsport kits share a rear spring**, because both real kits use 120 N/mm there. On the already-stiffened S1 that is softer at the rear than the car as shipped.
 - **Bars alone do not bring the M3's balance back after the Clubsport springs.** The S1 has 63% of its roll stiffness at the front; the Clubsport springs make that 73%, and the stiffest rear Track bar with the front left stock brings it to 68%.
 - **The roll-stiffness share assumes how the game applies a bar**: its rate times the difference in height between the two wheels, pushed on each. That is how the game's physics is understood to work, not something measured here.
 - **A road pad's friction is an estimate.** Every pad's gain is its friction over 0.40, and no figure is published for BMW's own pad. The three tiers are all Ferodo's so they compare with each other; Hawk's charts put its own track pads near 0.6.
@@ -183,5 +198,5 @@ To give another car real coilover springs, add its platform file with its motion
 - **`HUB_MASS` is read as one wheel's unsprung mass.** That is how the game's race cars read; if a car means an axle pair by it, ride frequencies show about 5% high.
 - **The camber range is one maker's figure for one car.** -3.5° is what Vorshlag's plates are listed at on the E46 M3; the same is used on every car with front struts.
 - **Progressive springs rest on an assumption.** Neither the game nor the Custom Shaders Patch documents how `PROGRESSIVE_SPRING_RATE` and `FIX_PROGRESSIVE_RATE` turn into force; the comments in `car.py` say how they are read here.
-- **The E46 M3 has no real coilover springs yet.** Its tyres are known to the catalogue, but its springs come from the tiers' ride frequencies. The grip of its stock Kumho V730 is a low-confidence figure.
+- **The E46 M3's figures are mixed.** Its Street springs are from the maker's own document, its Clubsport and Track springs from dealers' listings, and its motion ratios from an owners' setup sheet. The grip of its stock Kumho V730 is a low-confidence figure.
 - **No telemetry in the shop.** To check a build on track, record a lap before and after and compare them with aero-kit's telemetry command.

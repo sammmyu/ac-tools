@@ -17,6 +17,7 @@ GRIP = ('DY0', 'DY1', 'DX0', 'DX1', 'DY_REF', 'DX_REF')     # every number a com
 GRIP_CURVES = ('DY_CURVE', 'DX_CURVE')      # or the tables of grip against load it is read from instead
 HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the car sits now
 HEIGHT_MENU = (30, 10)          # mm the pit menu then lets it go down and up from there
+SPRING_LIMITS = (10, 600)      # N/mm a spring or wheel rate may be given as, which only keeps slips of the keyboard out
 FADE_OVER = 20.0                # a tyre that goes off when hot has lost its whole share this many degrees past its window
 # where each damper adjuster goes on the pit menu's DAMPERS tab (row, help text), as the game's own race cars have them
 DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_REBOUND': (2, 'REBOUND'),
@@ -24,10 +25,16 @@ DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_RE
 # a compound's class where the catalogue has no profile of the car, from what the game's own cars call theirs
 CLASS_BY_NAME = (('semi', 'cup2'), ('street', 'max_performance'))
 
+# what a spring is given as in a build: its own rate where the car's motion ratios are known, else the rate at the wheel
+SPRING_KEYS = {'spring': 'springs_n_mm', 'wheel': 'wheel_rates_n_mm'}
+
 
 @dataclass
 class Build:
-    coilovers: dict = None      # {'part': id, 'ride_height_mm': [front, rear], 'clicks': {adjuster: clicks from soft}}
+    # {'part': id, 'ride_height_mm': [front, rear], 'clicks': {adjuster: clicks from soft}}, and to fit other springs than
+    # the kit's own 'springs_n_mm': [front, rear], or 'wheel_rates_n_mm' on a car whose motion ratios are not known.
+    # None at either end keeps the kit's spring there
+    coilovers: dict = None
     anti_roll_bars: dict = None     # {'part': id, 'holes': [front, rear]}: each counted from the softest, 0; None keeps the car's own bar
     brake_pads: str = None      # a pad of the brake pads category; None keeps the pads the car came with
     brake_kit: str = None       # a kit of the brake kit category; None keeps the car's own calipers and discs
@@ -46,7 +53,7 @@ class Build:
         assert not unknown, f'unknown build settings: {sorted(unknown)}'
         b = cls(**d)
         if b.coilovers:
-            unknown = set(b.coilovers) - {'part', 'ride_height_mm', 'clicks'}
+            unknown = set(b.coilovers) - {'part', 'ride_height_mm', 'clicks', *SPRING_KEYS.values()}
             assert not unknown and 'part' in b.coilovers, f'coilover settings need "part" and may not have {sorted(unknown)}'
         if b.anti_roll_bars:
             unknown = set(b.anti_roll_bars) - {'part', 'holes'}
@@ -238,14 +245,21 @@ def _tyres(files, build, cat, profile, before, report):
 
 # ---------------------------------------------------------------- coilovers
 
+def motion_ratios(part, profile):
+    """Spring travel over wheel travel at each axle with this kit's springs where they sit, or None if not known."""
+    mr = (profile or {}).get('motion_ratio')
+    if not mr:
+        return None
+    place = part.get('fitments', {}).get(profile['platform'], {}).get('rear_spring', 'stock_position')
+    return dict(front=mr['front_spring'], rear=mr['rear_damper'] if place == 'coilover' else mr[f'rear_spring_{place}'])
+
+
 def wheel_rates(part, cat, profile, now):
     """Wheel rates in N/m for this kit on this car, and how they were arrived at: a real kit's springs through the
     car's motion ratios where the catalogue has both, else the car's own rates scaled to the tier's ride frequency."""
     fit = part.get('fitments', {}).get(profile['platform']) if profile else None
     if fit and 'motion_ratio' in profile:
-        mr, springs = profile['motion_ratio'], fit['springs_n_mm']
-        ratio = dict(front=mr['front_spring'],
-                     rear=mr['rear_damper'] if fit['rear_spring'] == 'coilover' else mr[f'rear_spring_{fit["rear_spring"]}'])
+        springs, ratio = fit['springs_n_mm'], motion_ratios(part, profile)
         return ({a: springs[a] * 1000 * ratio[a] ** 2 for a, _ in AXLES},
                 dict(kind='real kit', based_on=fit['based_on'], springs_n_mm={a: springs[a] for a, _ in AXLES},
                      motion_ratio=ratio, confidence=springs['confidence']), fit)
@@ -253,6 +267,45 @@ def wheel_rates(part, cat, profile, now):
     scale = (target / ((now.front.frequency + now.rear.frequency) / 2)) ** 2
     return ({a: now.axle(a).rate * scale for a, _ in AXLES},
             dict(kind='derived', frequency_hz=target, scale=scale, confidence='estimate'), None)
+
+
+def spring_choice(part, cat, profile, now):
+    """What either end's spring can be set to: what it is given as ('spring' or 'wheel'), and for each axle the kit's
+    own rate and the range usual for its tier, in N/mm."""
+    rates, ratio = wheel_rates(part, cat, profile, now)[0], motion_ratios(part, profile)
+    kit = {a: rates[a] / 1000 / (ratio[a] ** 2 if ratio else 1) for a, _ in AXLES}
+    return dict(given='spring' if ratio else 'wheel', ratio=ratio, kit=kit,
+                usual={a: [round(kit[a] * x) for x in part['spring_range']['value']] for a in kit})
+
+
+def _chosen_springs(c, part, cat, profile, now, rates, report):
+    """The wheel rates with the springs the build asks for in place of the kit's, and those springs by axle."""
+    choice = spring_choice(part, cat, profile, now)
+    given = choice['given']
+    wrong = SPRING_KEYS['wheel' if given == 'spring' else 'spring']
+    assert not any(c.get(wrong) or ()), (
+        f'this car\'s motion ratios are known, so give its springs as {SPRING_KEYS[given]}, not {wrong}' if given == 'spring' else
+        f'this car\'s motion ratios are not known, so a spring\'s rate says nothing of the rate at the wheel: give {SPRING_KEYS[given]} instead')
+    asked = c.get(SPRING_KEYS[given]) or [None, None]
+    assert len(asked) == 2, f'{SPRING_KEYS[given]} is given as [front, rear]'
+    rates, chosen = dict(rates), {}
+    for (axle, _), v in zip(AXLES, asked):
+        if v is None:
+            continue
+        assert SPRING_LIMITS[0] <= v <= SPRING_LIMITS[1], f'the {axle} {given} rate, {v:g} N/mm, is outside {SPRING_LIMITS[0]} to {SPRING_LIMITS[1]}'
+        rates[axle] = v * 1000 * (choice['ratio'][axle] ** 2 if choice['ratio'] else 1)
+        lo, hi = choice['usual'][axle]
+        chosen[axle] = dict(rate=v, kit=choice['kit'][axle], usual=[lo, hi])
+        if not lo <= v <= hi:
+            report['notes'].append(f'a {axle} {given} rate of {v:g} N/mm is outside the {lo} to {hi} usual for {part["name"].lower()} on this car')
+    return rates, dict(given=given, axles=chosen)
+
+
+def weighed(files, build, cat):
+    """The car with only the build's weight on it, which is the one its coilovers are worked out for."""
+    out = files.copy()
+    _weight(out, build, cat, None, Car.read(out), dict(parts={}))
+    return Car.read(out)
 
 
 def default_clicks(part):
@@ -280,6 +333,7 @@ def _coilovers(files, build, cat, profile, before, report):
         return
     part, now = cat.part('coilovers', c['part']), Car.read(files)      # `now` has the build's weight already
     rates, basis, fit = wheel_rates(part, cat, profile, now)
+    rates, springs = _chosen_springs(c, part, cat, profile, now, rates, report)
     heights = c.get('ride_height_mm') or [0, 0]
     clicks = {**default_clicks(part), **(c.get('clicks') or {})}
     unknown = set(clicks) - set(default_clicks(part))
@@ -291,7 +345,7 @@ def _coilovers(files, build, cat, profile, before, report):
     setup = text(files, 'setup.ini') if has_menu else ''
     if not has_menu:
         report['notes'].append('this car has no pit menu file, so the dampers and ride height cannot be adjusted in the pits')
-    done = dict(name=part['name'], basis=basis, axles={}, clicks=clicks)
+    done = dict(name=part['name'], basis=basis, springs=springs, axles={}, clicks=clicks)
 
     for (axle, sec), rise in zip(AXLES, heights):
         assert HEIGHT_RANGE[0] <= rise <= HEIGHT_RANGE[1], f'ride height change {rise} mm is outside {HEIGHT_RANGE}'
@@ -354,8 +408,10 @@ def _coilovers(files, build, cat, profile, before, report):
                 damping[key] = place(key, round(base), a0.damping[key])
         done['axles'][axle] = dict(rate=rate, rod=rod, ride_height_mm=rise, bump_travel_mm=1000 * more, damping=damping)
 
-    if basis['kind'] == 'derived' and basis['scale'] < 1:
-        report['notes'].append(f'this car is already stiffer than {part["name"].lower()}: fitting them softens it')
+    if basis['kind'] == 'derived' and basis['scale'] < 1 and len(springs['axles']) < 2:
+        report['notes'].append(f'this car is already stiffer than {part["name"].lower()}: fitting them softens it, unless stiffer springs are given')
+    if (profile or {}).get('motion_ratio', {}).get('confidence') == 'estimate':
+        report['notes'].append('no motion ratios are published for this car: what its springs come to at the wheel rests on an estimate')
     put(files, 'suspensions.ini', sus)
     if has_menu:
         setup, done['front_camber_deg'] = _camber(setup, sus, part, cat)

@@ -1,0 +1,14 @@
+{
+  "platform": "renault-megane-3-rs",
+  "name": "Renault Megane III RS (F4Rt)",
+  "cars": ["renault_sport_megane_rs_trophy_2012", "renault_sport_megane_rs_trophy_2012_*", "ad_renault_megane_rs", "ad_renault_megane_rs_*"],
+  "sources": {
+    "estimate": {"title": "This tool's own estimate: the front from the strut and arm positions in the game's car, the rear from a beam axle's spring sitting a little ahead of the wheel", "url": ""}
+  },
+  "motion_ratio": {
+    "about": "Spring travel over wheel travel; wheel rate = spring rate x ratio squared. None is published for this car. The same sum from the game's strut positions gives 0.96 on the E92 M3, as published, and 0.88 on the E46 M3, against 0.94 published. Nothing backs the rear figure: at 0.8 or 1.0 the rear would be 21% softer or 23% stiffer.",
+    "front_spring": 0.92,
+    "rear_spring_stock_position": 0.9,
+    "source": "estimate", "confidence": "estimate"
+  }
+}
