@@ -47,6 +47,7 @@ class Model:
     textures: list
     materials: list
     root: F.Node
+    trailer: bytes = b''    # a short tag some tools leave after the node tree, written back as it was
 
 
 def read_model(path):
@@ -77,8 +78,9 @@ def _read(r):
             m.slots.append((sn, si, r.s()))
         materials.append(m)
     root = F._read_node(r)
-    r.done()
-    return Model(ver, extra, textures, materials, root)
+    trailer = r.d[r.o:]
+    assert len(trailer) < 1024, f'{len(trailer)} bytes after its node tree: its meshes are locked'      # as acrhd.read_car_kn5
+    return Model(ver, extra, textures, materials, root, trailer)
 
 
 def model_bytes(m):
@@ -101,7 +103,7 @@ def model_bytes(m):
         for sn, si, tn in mat.slots:
             out += [F.pstr(sn), i32(si), F.pstr(tn)]
     out.append(F.kn5_bytes(F.Kn5(b'', {}, [], m.root)))        # acrhd writes head + nodes; the head is ours
-    return b''.join(out)
+    return b''.join(out) + m.trailer
 
 
 def car_models(car_dir, data_files=None):

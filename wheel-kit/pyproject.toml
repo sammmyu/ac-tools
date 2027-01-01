@@ -1,0 +1,20 @@
+[project]
+name = "acwheels"
+version = "0.1.0"
+description = "Model aftermarket wheels and fit them to an Assetto Corsa car"
+requires-python = ">=3.12"
+# acrhd (../rhd-converter) provides the car reader and the shared backup, acaero (../aero-kit) the model writer
+dependencies = ["acrhd", "acaero", "numpy", "scipy", "moderngl", "Pillow", "PySide6-Essentials"]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["acwheels"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

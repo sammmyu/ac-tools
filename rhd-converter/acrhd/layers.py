@@ -16,9 +16,9 @@ from . import acd
 BACKUP, MANIFEST = '.actools_backup', 'manifest.json'
 LEGACY = '.acaero_backup'       # what acaero called it while it was the only tool changing cars in place
 # layer -> where its function lives ('module:function', or the function itself), in the order layers go onto a car:
-# parts first, so the aero is worked out for the car as the parts leave it. It is called as fn(state, settings, say),
-# changes the state and returns a report.
-LAYERS = {'parts': 'acparts.build:replay', 'aero': 'acaero.build:replay'}
+# parts first, so the aero is worked out for the car as the parts leave it, and wheels last, over the
+# model as the aero leaves it. It is called as fn(state, settings, say), changes the state and returns a report.
+LAYERS = {'parts': 'acparts.build:replay', 'aero': 'acaero.build:replay', 'wheels': 'acwheels.build:replay'}
 
 
 @dataclass
@@ -111,15 +111,32 @@ def restore(car_dir):
     return m is not None
 
 
+def _start(car):
+    """The car as it came, ready for its layers."""
+    source, m = _manifest(car)
+    source = source or car
+    return State(car, source, acd.load_data(source, folder_name=car.name), frozenset(m['created'] if m else ()))
+
+
+def below(car_dir, name, say=lambda *a: None):
+    """The car as the layers that go on before this one leave it, worked out in memory: nothing is written. For a tool
+    that shows a car before it changes it."""
+    car = Path(car_dir)
+    assert car.is_dir(), f'{car} is not a car folder'
+    state, on = _start(car), applied(car)
+    for n in list(LAYERS)[:list(LAYERS).index(name)]:
+        if n in on:
+            _function(n)(state, on[n], say)
+    return state
+
+
 def _rebuild(car_dir, layers, say):
     car = Path(car_dir)
     assert car.is_dir(), f'{car} is not a car folder'
     if not layers:
         restore(car)
         return {}
-    source, m = _manifest(car)
-    source = source or car
-    state = State(car, source, acd.load_data(source, folder_name=car.name), frozenset(m['created'] if m else ()))
+    state = _start(car)
     reports = {name: _function(name)(state, layers[name], say) for name in _ordered(layers)}
 
     # nothing has been written so far: a layer that cannot be made leaves the car as it was. From here the folder
