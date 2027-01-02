@@ -19,10 +19,18 @@ HEIGHT_RANGE = (-40, 10)        # mm the ride height may be moved from where the
 HEIGHT_MENU = (30, 10)          # mm the pit menu then lets it go down and up from there
 SPRING_LIMITS = (10, 600)      # N/mm a spring or wheel rate may be given as, which only keeps slips of the keyboard out
 FADE_OVER = 20.0                # a tyre that goes off when hot has lost its whole share this many degrees past its window
-# the most a tyre's core may lose to the outside air, as a share of what it takes from the carcass, in the patch's second
-# heat model. From the example in the patch's own wiki (CORE_TO_AMBIENT 0.002, CARCASS_TO_CORE 0.025): the core then
-# settles 93% of the way from the air's temperature to the carcass's
-CORE_LEAK = 0.08
+# The heat model of the game's own semi-slicks, as its M3 E92 has it: what heats and cools the tyre at each end, grip
+# against temperature, and how many psi under its best hot pressure the tyre starts cold
+SEMI_HEAT = {
+    'FRONT': dict(SURFACE_TRANSFER='0.0150', PATCH_TRANSFER='0.00027', CORE_TRANSFER='0.00015', INTERNAL_CORE_TRANSFER='0.0017',
+                  FRICTION_K='0.05200', ROLLING_K='0.20', GRAIN_GAMMA='1', GRAIN_GAIN='0.4', BLISTER_GAMMA='1', BLISTER_GAIN='0.3',
+                  COOL_FACTOR='2.32', SURFACE_ROLLING_K='1.12543'),
+    'REAR': dict(SURFACE_TRANSFER='0.0150', PATCH_TRANSFER='0.00027', CORE_TRANSFER='0.00018', INTERNAL_CORE_TRANSFER='0.0014',
+                 FRICTION_K='0.04847', ROLLING_K='0.18', GRAIN_GAMMA='1', GRAIN_GAIN='0.4', BLISTER_GAMMA='1', BLISTER_GAIN='0.3',
+                 COOL_FACTOR='2.54', SURFACE_ROLLING_K='1.01791')}
+SEMI_CURVE = [(0, 0.8), (20, 0.92), (40, 0.95), (60, 0.98), (75, 1.0), (85, 1.0), (95, 1.0), (105, 0.97), (140, 0.95), (160, 0.88),
+              (200, 0.82), (220, 0.8), (250, 0.6)]
+SEMI_GAIN = {'FRONT': 5, 'REAR': 6}
 # where each damper adjuster goes on the pit menu's DAMPERS tab (row, help text), as the game's own race cars have them
 DAMPER_ROW = {'DAMP_BUMP': (0, 'BUMP'), 'DAMP_FAST_BUMP': (1, 'FBUMP'), 'DAMP_REBOUND': (2, 'REBOUND'),
               'DAMP_FAST_REBOUND': (3, 'FREBOUND')}
@@ -165,16 +173,16 @@ def _hot_curve(rows, fade):
     return [(x, max(0.0, y - fade * min(1.0, max(0.0, x - edge) / FADE_OVER))) for x, y in rows]
 
 
-def _pressures(b, section, hot):
+def _pressures(b, section, hot, gain=None):
     """A compound's text with its best grip at the tyre's own hot pressure, and the cold pressure it then starts on, or
-    None if it is left alone. Cold is as far under hot as the car has it, in the pit menu's whole psi. The game adds
-    PRESSURE_SPRING_GAIN to RATE for each psi over PRESSURE_STATIC, so RATE moves with it: the tyre is as stiff at any
-    given pressure as it was before."""
+    None if it is left alone. Cold is `gain` psi under hot, or as far under it as the car has it, in the pit menu's whole
+    psi. The game adds PRESSURE_SPRING_GAIN to RATE for each psi over PRESSURE_STATIC, so RATE moves with it: the tyre is
+    as stiff at any given pressure as it was before."""
     own = ini(b)[section]
     ideal, static = num(own.get('PRESSURE_IDEAL')), num(own.get('PRESSURE_STATIC'))
     if not ideal > static > 0:
         return b, None
-    cold = round(hot - (ideal - static))
+    cold = round(hot - (gain or ideal - static))
     rate = num(own.get('RATE')) + (cold - static) * num(own.get('PRESSURE_SPRING_GAIN'))
     if cold <= 0 or rate <= 0:
         return b, None
@@ -183,12 +191,17 @@ def _pressures(b, section, hot):
     return b, cold
 
 
-def _core_heat(b, section):
-    """A tyre's second heat model with its core losing no more to the outside air than CORE_LEAK allows. One that loses
-    more runs cool and under its hot pressure however hard it is driven, and warmers are forgotten in a few minutes."""
-    own = ini(b)[section]
-    most = CORE_LEAK * num(own.get('CARCASS_TO_CORE'))
-    return setv(b, section, 'CORE_TO_AMBIENT', fmt(most, 6)) if 0 < most < num(own.get('CORE_TO_AMBIENT')) else b
+def _game_heat(t):
+    """The tyres file with the patch's own heat model taken out and every compound on the one the game's semi-slicks use.
+    The model is chosen for the whole file, so the tyre the car came with has to move too; it keeps its own table of grip
+    against temperature."""
+    for c in compounds(t):
+        for _, sec in AXLES:
+            for key, value in SEMI_HEAT[sec].items():
+                t = setv(t, f'THERMAL_{sec}{c["suffix"]}', key, value)
+    for name in [s for s in ini(t) if s == 'THERMAL_MODEL' or s.startswith('THERMAL2_')]:
+        t = t.replace(block(t, name), '', 1)
+    return re.sub(r'(?m)^[ \t]*PRACTICAL_TEMP_RATIO[ \t]*=[^\r\n]*\r?\n', '', t)     # part of the same model
 
 
 def _warmers(files, t, index):
@@ -212,6 +225,11 @@ def _tyres(files, build, cat, profile, before, report):
     nl, cars = eol(t), compounds(t)
     want = {a: sizes.parse(s) for a, s in typed.items()}
     default = int(num(ini(t).get('COMPOUND_DEFAULT', {}).get('INDEX')))
+    swapped = bool(build.tyres) and any(s.startswith('THERMAL2_') for s in ini(t))
+    if swapped:
+        t = _game_heat(t)
+        report['notes'].append('the car\'s tyres now heat up and cool down the way the game\'s own semi-slicks do, in place of the patch\'s '
+                               'heat model; that includes the tyre it came with')
     for part_id in build.tyres or [None]:
         if part_id:
             tyre = cat.part('tyres', part_id)
@@ -248,7 +266,7 @@ def _tyres(files, build, cat, profile, before, report):
                 fits[axle] = dict(size=want[axle].text, was=stock.text, radius_mm=(want[axle].diameter - stock.diameter) / 2,
                                   grip_gain=now / was / factor - 1 if was and now else None)
             if part_id:
-                b, cold[axle] = _pressures(b, f'{sec}_{n}', tyre['hot_pressure_psi']['value'])
+                b, cold[axle] = _pressures(b, f'{sec}_{n}', tyre['hot_pressure_psi']['value'], SEMI_GAIN[sec] if swapped else None)
             if wear != 1 and own.get('WEAR_CURVE', '') in files:    # the same wear comes in fewer kilometres
                 name = f'{slug}_wear_{axle}.lut'
                 assert name not in files, f'{name} already exists in the car data'
@@ -256,16 +274,15 @@ def _tyres(files, build, cat, profile, before, report):
                 b = setv(b, f'{sec}_{n}', 'WEAR_CURVE', name)
             th = re.sub(r'\[[^\]]*\]', f'[THERMAL_{sec}_{n}]', block(t, f'THERMAL_{sec}{ref["suffix"]}'), count=1)
             curve = ini(th)[f'THERMAL_{sec}_{n}'].get('PERFORMANCE_CURVE', '')
-            if fade and curve in files:
+            if swapped or fade and curve in files:
                 name = f'{slug}_heat_{axle}.lut'
                 assert name not in files, f'{name} already exists in the car data'
-                files[name] = table_text(_hot_curve(table(text(files, curve)), fade), nl).encode('latin-1')
+                files[name] = table_text(_hot_curve(SEMI_CURVE if swapped else table(text(files, curve)), fade), nl).encode('latin-1')
                 th = setv(th, f'THERMAL_{sec}_{n}', 'PERFORMANCE_CURVE', name)
             t = append(append(t, b), th)
             core = f'THERMAL2_{sec}'        # the patch's second heat model, on the cars that have it
             if core + ref['suffix'] in ini(t):
-                b = re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1)
-                t = append(t, _core_heat(b, f'{core}_{n}') if part_id else b)
+                t = append(t, re.sub(r'\[[^\]]*\]', f'[{core}_{n}]', block(t, core + ref['suffix']), count=1))
             made[axle] = size_made(tyre, ref['width'][axle], ref['radius'][axle], want[axle].text if axle in want else tyre_size(profile, ref, axle))
         if not fitted:                                  # the car starts on the first tyre of the build
             t = setv(t, 'COMPOUND_DEFAULT', 'INDEX', n) if 'COMPOUND_DEFAULT' in ini(t) else append(t, f'[COMPOUND_DEFAULT]\nINDEX={n}')
