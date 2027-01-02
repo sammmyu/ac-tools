@@ -188,28 +188,28 @@ def test_a_tyre_that_reads_its_grip_from_tables_gets_its_own_scaled_ones():
         assert new[sec]['DY_CURVE'] == f'a52_dy_{axle}.lut' and new[sec]['DX_CURVE'] == f'a52_dx_{axle}.lut'
         assert table(text(out, f'a52_dy_{axle}.lut')) == [(0, pytest.approx(1.5160 / 0.99, abs=1e-5)), (3000, pytest.approx(1.3288 / 0.99, abs=1e-5))]
     assert new['FRONT']['DY_CURVE'] == 'dy.lut' and out['dy.lut'] == files['dy.lut'], 'the tyre the car came with is untouched'
-    assert new['THERMAL2_FRONT_1']['CARCASS_ROLLING_K'] == '0.35' and new['THERMAL2_REAR_1']['CARCASS_ROLLING_K'] == '0.364', 'each end from its own'
     assert done['sizes'] == dict(front=None, rear='255/40R18'), 'from the real sizes, not the tread widths in the data'
 
 
-@pytest.mark.parametrize('leak, kept', [(0.0045, 0.0008), (0.0005, 0.0005)])
-def test_a_core_that_loses_its_heat_too_fast_is_held_to_the_patchs_own_example(leak, kept):
+def test_a_car_on_the_patchs_heat_model_moves_to_the_games_semi_slick_one():
     files = patch_tyres()
-    t = text(files, 'tyres.ini').replace('CARCASS_ROLLING_K=0.25', f'CARCASS_ROLLING_K=0.25\r\nCARCASS_TO_CORE=0.01\r\nCORE_TO_AMBIENT={leak}')
-    files['tyres.ini'] = t.encode('latin-1')
-    out, _ = fit(files, name=E46, tyres=['yokohama-advan-a052', 'yokohama-advan-neova-ad09'])
+    files['tyres.ini'] = text(files, 'tyres.ini').replace('[FRONT]', '[_EXTENSION]\r\nPRACTICAL_TEMP_RATIO=0.4\r\nLATERAL_RAYS=4\r\n\r\n'
+                                                          '[THERMAL_MODEL]\r\nVERSION=2\r\n\r\n[FRONT]', 1).encode('latin-1')
+    out, report = fit(files, name=E46, tyres=['yokohama-advan-a052', 'yokohama-advan-neova-ad09'])
     new = ini(text(out, 'tyres.ini'))
-    assert [num(new[f'THERMAL2_FRONT{s}']['CORE_TO_AMBIENT']) for s in ('', '_1', '_2')] == [leak, kept, kept], 'the car\'s own tyre is untouched'
-    assert 'CORE_TO_AMBIENT' not in new['THERMAL2_REAR_1'], 'nothing is added where the car does not set it'
+    assert not [s for s in new if s.startswith('THERMAL2') or s == 'THERMAL_MODEL'] and new['_EXTENSION'] == {'LATERAL_RAYS': '4'}
+    for s in ('', '_1', '_2'):      # the model is one for the whole file, so the car's own tyre moves with it
+        assert (new[f'THERMAL_FRONT{s}']['FRICTION_K'], new[f'THERMAL_REAR{s}']['COOL_FACTOR']) == ('0.05200', '2.54')
+    assert new['THERMAL_FRONT']['PERFORMANCE_CURVE'].startswith('tcurve_street.lut'), 'its grip against temperature stays its own'
+    a052, ad09 = (dict(table(text(out, new[f'THERMAL_REAR_{n}']['PERFORMANCE_CURVE']))) for n in (1, 2))
+    assert a052[75] == a052[95] == ad09[75] == 1 and a052[140] == pytest.approx(0.95 - 0.034) and ad09[140] == 0.95
+    assert any('semi-slicks' in n for n in report['notes'])
 
 
-def test_a_car_whose_tyres_run_cool_has_its_new_ones_make_more_heat(files):
-    out, _ = fit(patch_tyres(), name=E46, tyres=['yokohama-advan-a052'])
+def test_a_size_alone_leaves_the_heat_model_be():
+    out, _ = fit(patch_tyres(), name=E46, tyre_size=dict(front='245/40R18'))
     new = ini(text(out, 'tyres.ini'))
-    assert num(new['THERMAL_FRONT_1']['FRICTION_K']) == pytest.approx(0.044 * 1.4) and new['THERMAL_FRONT']['FRICTION_K'] == '0.044'
-    assert new['THERMAL_FRONT_1']['SURFACE_TRANSFER'] == '0.0130', 'only what makes heat is scaled'
-    other, _ = fit(files, tyres=['yokohama-advan-a052'])
-    assert ini(text(other, 'tyres.ini'))['THERMAL_FRONT_2']['FRICTION_K'] == '0.044', 'a car not known to run cool is left alone'
+    assert new['THERMAL2_FRONT_1'] == new['THERMAL2_FRONT'] and new['THERMAL_FRONT_1'] == new['THERMAL_FRONT']
 
 
 def test_a_grip_table_written_in_the_ini_itself_is_scaled_there():

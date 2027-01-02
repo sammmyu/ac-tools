@@ -4,8 +4,7 @@
   "cars": ["mby_bmw_e46_m3", "mby_bmw_e46_m3_*"],
   "sources": {
     "setup-sheet": {"title": "Fat Cat Motorsports ride harmony sheet for the E46 M3, its table of motion ratios", "url": "https://nam3forum.com/forums/filedata/fetch?id=296586"},
-    "car-data": {"title": "The Maid Cafe mod's own tyres.ini, which names the tyre and notes its sizes", "url": ""},
-    "toyo-r888r": {"title": "Toyo motorsports user's guide, Proxes R888R: operating temperature 71 to 105 C", "url": "https://www.toyo.co.uk/UserFiles/File/Shared/Brochures/PXR88R_EN_DE.pdf"}
+    "car-data": {"title": "The Maid Cafe mod's own tyres.ini, which names the tyre and notes its sizes", "url": ""}
   },
   "motion_ratio": {
     "about": "Spring travel over wheel travel; wheel rate = spring rate x ratio squared. The sheet credits an owner for its rear figures. The Maid Cafe mod's own notes, made separately, give 0.908 to 0.97 at the front, 0.623 for the rear spring and 1.086 for the rear damper.",
@@ -23,9 +22,5 @@
     "about": "The real size of each compound. The car's data gives the width of the tread, 15 mm less than the tyre's.",
     "Kumho Ecsta": {"front": "225/45R18", "rear": "255/40R18"},
     "source": "car-data", "confidence": "high"
-  },
-  "tyre_heat": {
-    "about": "How much more heat a fitted tyre makes than the mod's own. Two push laps of the Nordschleife in 20 C air left the A052's core in the low 60s C at the front and the high 50s at the rear. A semi-slick works with its tread at 71 to 105 C and the air inside some 10 to 20 C under that, and a real A052 set to 25 psi cold comes up to the low 30s. 1.4 puts the cores near 79 and 73 C, and 25 psi cold at 32 to 33 hot.",
-    "value": 1.4, "source": "toyo-r888r", "confidence": "estimate"
   }
 }
